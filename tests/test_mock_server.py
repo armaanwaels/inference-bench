@@ -125,10 +125,11 @@ def test_bad_request_gives_400_with_a_message(server, raw):
     assert payload["error"]["message"]
 
 
-@pytest.mark.parametrize("fields", [{"stream": True}, {"prompt": ["a", "b"]}])
+@pytest.mark.parametrize("fields", [{"prompt": ["a", "b"]}, {"prompt": ["a", "b"], "stream": True}])
 def test_features_of_later_slices_are_refused_not_ignored(server, fields):
-    # Streaming arrives in slice 3 and prompt lists in slice 5. Until then the mock must say no,
-    # because silently answering in another shape would make a client test pass for the wrong reason.
+    # Prompt lists arrive in slice 5. Until then the mock must say no, because silently answering
+    # in another shape would make a client test pass for the wrong reason. Streaming came with
+    # slice 3 and is tested in test_mock_streaming.py.
     body = {"model": mock_server.DEFAULT_MODEL, "prompt": "x", "max_tokens": 4, **fields}
     status, payload = call(server, "/v1/completions", body)
     assert status == 400

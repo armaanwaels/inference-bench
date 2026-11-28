@@ -202,3 +202,62 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   link to the list.
 - Worth knowing: the Dec 17 rule is met in the narrow sense (one candidate with exact commands).
   A candidate that reproduces a real defect on an L4 is still to be found, in slice 9.
+
+## Nov 28, 2026: slice 3 (mock server streaming)
+
+**Actions result of the last push**
+
+- Run 46082429153, workflow `test`, on `autopilot` at ff6e4c4 (slice 2): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- No GPU workflow exists yet. Nothing has been spent.
+
+**Slice 3 done**
+
+- `bench/mock_server.py` now answers `"stream": true` with server-sent events: one `data:` frame
+  per chunk of tokens with the text in `choices[0].text`, a last frame with the usage and no
+  choices when `stream_options.include_usage` is true, then `data: [DONE]`. The streamed text is
+  the same text the plain call returns for the same request.
+- Tokens per frame is a server setting: `MockServer(tokens_per_chunk=N)` in tests and
+  `--tokens-per-chunk N` on the command line. The default is 1.
+- On the wire the stream uses chunked transfer encoding, so the connection can be reused and a
+  client can tell a finished stream from a cut one (slice 4 scripts a cut stream). An HTTP/1.0
+  client gets the same events without chunks and a closed connection. A client that leaves in the
+  middle of a stream is handled quietly and the server keeps serving. That last point was checked
+  by hand, not by a test.
+- Request checks: `stream` and `include_usage` must be true or false, `stream_options` must be an
+  object and is refused without `"stream": true`. A bad streaming request gets a JSON 400, never
+  a half-open stream. Prompt lists are still refused until slice 5.
+- The code that builds a response was split in three small functions (`parse_request`,
+  `plain_response`, `stream_frames`), so the plain and the streamed answer come from the same
+  checked request. No other file changed. No dependency was added, `uv.lock` is unchanged.
+
+**Tests**
+
+- Test first: `tests/test_mock_streaming.py` has 41 test cases. Before the change 30 of them
+  failed. The 11 that passed already were the 4 tests of the Python reader itself, the
+  `"stream": false` test, and 6 bad request cases that the old code refused for another reason.
+  After the change all 41 pass.
+- The Python reader in that test file follows the rules of `ParseLine` and of the read loop in
+  `Client.Stream`. Its own tests use the same lines as `internal/openai/stream_test.go`.
+- `uv run pytest -q` in the cloud run (Python 3.13.18): 71 passed (30 old, 41 new).
+- The same suite under Python 3.11, the version CI uses: 71 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 15 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+- Not tested yet: the real Go load generator against the mock. That is slice 6, in CI.
+
+**Next slice**
+
+- Slice 4: a JSON script file for the mock that sets timing (time to first token, time per
+  token, a slowdown factor) and faults (HTTP 500 on chosen requests, a missing usage frame, a
+  stream with no text, a stream cut off early).
+
+**Armaan must do**
+
+- Nothing is required.
+- Worth knowing: when usage is asked for, the mock's text frames carry `"usage": null` and the
+  usage comes in one last frame with an empty `choices` list. That is the documented OpenAI
+  layout and the one the Go tests use. What vLLM and SGLang send byte for byte at the pinned
+  versions was not captured on a GPU. The Go client reads either layout, so this does not change
+  a measurement. If a later GPU run shows a difference that matters, the mock will follow it.

@@ -229,10 +229,11 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   changes). Read vLLM issue 27433 and SGLang issue 10278. Confirm which engine versions have the
   deterministic modes and whether the pins (vllm 0.20.2, sglang 0.5.2) do. Record the first
   candidates in `UPSTREAM.md`.
-- [ ] **3. Mock server: streaming.** Server-sent events in the shape `internal/openai/stream.go`
+- [x] **3. Mock server: streaming.** Done Nov 28, 2026. Server-sent events in the shape `internal/openai/stream.go`
   parses: `data:` frames with `choices[0].text`, a final usage frame when
   `stream_options.include_usage` is set, then `data: [DONE]`. A setting for several tokens per
-  chunk. Test: a Python reader that follows the same rules as `ParseLine` gets the same text as the
+  chunk (`MockServer(tokens_per_chunk=N)` and `--tokens-per-chunk N`; the script file of slice 4
+  may set it as well). Test: a Python reader that follows the same rules as `ParseLine` gets the same text as the
   non-streaming call, and the usage frame matches.
 - [ ] **4. Mock server: script file for timing and faults.** A JSON script sets time to first
   token, time per token, a slowdown factor, and faults: HTTP 500 on chosen requests, a missing
