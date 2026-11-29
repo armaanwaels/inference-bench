@@ -235,7 +235,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   chunk (`MockServer(tokens_per_chunk=N)` and `--tokens-per-chunk N`; the script file of slice 4
   may set it as well). Test: a Python reader that follows the same rules as `ParseLine` gets the same text as the
   non-streaming call, and the usage frame matches.
-- [ ] **4. Mock server: script file for timing and faults.** A JSON script sets time to first
+- [x] **4. Mock server: script file for timing and faults.** Done Nov 29, 2026. A JSON script sets time to first
   token, time per token, a slowdown factor, and faults: HTTP 500 on chosen requests, a missing
   usage frame, a stream with no text, a stream cut off early. Test: each fault appears exactly
   where the script says, and delays are at least what the script says.

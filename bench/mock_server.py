@@ -9,6 +9,10 @@ With "stream": true the same tokens arrive as server-sent events, in the shape
 internal/openai/stream.go parses: one "data:" frame per chunk of tokens, a last frame with the
 usage when stream_options.include_usage is set, then "data: [DONE]".
 
+A script file can set timing (time to first token, time per token, a slowdown factor) and faults
+on chosen requests: an HTTP 500, a missing usage frame, a stream with no text, or a stream cut off
+early. The format is in the docstring of parse_script.
+
 Standard library only. It listens on 127.0.0.1.
 """
 
@@ -17,9 +21,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DEFAULT_MODEL = "mock-model"
@@ -39,6 +45,143 @@ VOCAB = (
 
 class BadRequest(Exception):
     """The request body cannot be served. Becomes an HTTP 400 with this message."""
+
+
+class ScriptError(ValueError):
+    """The script file cannot be used. The message says which field is wrong."""
+
+
+FAULT_KINDS = ("http_500", "no_usage", "empty_stream", "cut_stream")
+_SCRIPT_KEYS = {"ttft_ms", "per_token_ms", "slowdown", "tokens_per_chunk", "faults"}
+
+
+@dataclass(frozen=True)
+class Fault:
+    """What one request gets instead of a normal answer."""
+
+    kind: str
+    after_frames: int = 1  # cut_stream only: text frames sent before the cut
+
+
+@dataclass(frozen=True)
+class Script:
+    """Timing and faults for a mock server. The default script changes nothing."""
+
+    ttft_s: float = 0.0
+    per_token_s: float = 0.0
+    slowdown: float = 1.0
+    tokens_per_chunk: int | None = None
+    faults: Mapping[int, Fault] = field(default_factory=dict)
+
+    def token_ready_s(self, position: int) -> float:
+        """Seconds after the request arrived at which output token number `position` is ready."""
+        return self.slowdown * (self.ttft_s + position * self.per_token_s)
+
+
+def _script_number(container: dict, key: str, default: float, positive: bool = False) -> float:
+    value = container.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ScriptError(f"{key} must be a number")
+    if positive and value <= 0:
+        raise ScriptError(f"{key} must be above 0")
+    if value < 0:
+        raise ScriptError(f"{key} must not be negative")
+    return float(value)
+
+
+def _script_count(container: dict, key: str, minimum: int, where: str = "") -> int:
+    value = container[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ScriptError(f"{where}{key} must be an integer of at least {minimum}")
+    return value
+
+
+def parse_script(raw: object) -> Script:
+    """Check a script and turn it into a Script.
+
+    The script is a JSON object. Every key is optional:
+
+        {
+          "ttft_ms": 40,            time to the first output token
+          "per_token_ms": 5,        time for each output token after the first
+          "slowdown": 2.0,          multiplies both times, above 0
+          "tokens_per_chunk": 2,    tokens in one stream frame
+          "faults": [
+            {"kind": "http_500", "requests": [2, 5]},
+            {"kind": "no_usage", "requests": [3]},
+            {"kind": "empty_stream", "requests": [4]},
+            {"kind": "cut_stream", "requests": [6], "after_frames": 2}
+          ]
+        }
+
+    Requests are numbered from 1 in the order the server accepts them. Only completion requests
+    that pass the request checks get a number. One request gets at most one fault.
+
+    http_500     an HTTP 500 with a JSON error, at once
+    no_usage     the answer as usual, without the usage frame (or the usage field)
+    empty_stream an answer with no text and completion_tokens 0
+    cut_stream   after_frames text frames (default 1), then the connection is closed with no
+                 [DONE] and no closing chunk. A plain call gets half of its body.
+    """
+    if not isinstance(raw, dict):
+        raise ScriptError("the script must be a JSON object")
+    unknown = sorted(set(raw) - _SCRIPT_KEYS)
+    if unknown:
+        raise ScriptError(f"unknown script keys: {', '.join(unknown)}")
+
+    tokens_per_chunk = None
+    if "tokens_per_chunk" in raw:
+        tokens_per_chunk = _script_count(raw, "tokens_per_chunk", 1)
+
+    faults: dict[int, Fault] = {}
+    entries = raw.get("faults", [])
+    if not isinstance(entries, list):
+        raise ScriptError("faults must be a list")
+    for number, entry in enumerate(entries, start=1):
+        where = f"fault {number}: "
+        if not isinstance(entry, dict):
+            raise ScriptError(f"{where}must be a JSON object")
+        kind = entry.get("kind")
+        if kind not in FAULT_KINDS:
+            raise ScriptError(f"{where}kind must be one of {', '.join(FAULT_KINDS)}")
+        allowed = {"kind", "requests"} | ({"after_frames"} if kind == "cut_stream" else set())
+        unknown = sorted(set(entry) - allowed)
+        if unknown:
+            raise ScriptError(f"{where}unknown keys for {kind}: {', '.join(unknown)}")
+        requests = entry.get("requests")
+        if not isinstance(requests, list) or not requests:
+            raise ScriptError(f"{where}requests must be a list of request numbers")
+        after_frames = _script_count(entry, "after_frames", 0, where) if "after_frames" in entry else 1
+        for request in requests:
+            if isinstance(request, bool) or not isinstance(request, int) or request < 1:
+                raise ScriptError(f"{where}request numbers must be integers of at least 1")
+            if request in faults:
+                raise ScriptError(f"{where}request {request} already has a fault")
+            faults[request] = Fault(kind=kind, after_frames=after_frames)
+
+    return Script(
+        ttft_s=_script_number(raw, "ttft_ms", 0) / 1000,
+        per_token_s=_script_number(raw, "per_token_ms", 0) / 1000,
+        slowdown=_script_number(raw, "slowdown", 1, positive=True),
+        tokens_per_chunk=tokens_per_chunk,
+        faults=faults,
+    )
+
+
+def load_script(path) -> Script:
+    """Read and check a script file."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except ValueError as error:
+        raise ScriptError(f"{path} is not valid JSON: {error}") from error
+    return parse_script(raw)
+
+
+def _sleep_until(deadline: float) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        time.sleep(remaining)
 
 
 def generate_tokens(prompt: str, seed: int, count: int) -> list[str]:
@@ -196,9 +339,41 @@ class _Handler(BaseHTTPRequestHandler):
     def _send_error(self, status: int, message: str) -> None:
         self._send_json(status, {"error": {"message": message, "type": "mock_error", "code": status}})
 
-    def _send_stream(self, completion: Completion) -> None:
-        events = [sse_event(json.dumps(frame)) for frame in stream_frames(completion, self.server.tokens_per_chunk)]
-        events.append(sse_event("[DONE]"))
+    def _send_plain(self, completion: Completion, fault: Fault | None, arrived: float) -> None:
+        script = self.server.script
+        _sleep_until(arrived + script.token_ready_s(max(len(completion.tokens) - 1, 0)))
+        payload = plain_response(completion)
+        if fault is not None and fault.kind == "no_usage":
+            del payload["usage"]
+        if fault is None or fault.kind != "cut_stream":
+            self._send_json(200, payload)
+            return
+        # The header promises the whole body, half of it is sent, and the connection is closed.
+        data = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data[: len(data) // 2])
+        self.close_connection = True
+
+    def _send_stream(self, completion: Completion, fault: Fault | None, arrived: float) -> None:
+        script = self.server.script
+        frames = stream_frames(completion, self.server.tokens_per_chunk)
+        # When each text frame may leave: when the last token it carries is ready.
+        ready, last_token = [], -1
+        for frame in frames:
+            if frame["choices"]:
+                last_token += len(frame["choices"][0]["text"].split())
+                ready.append(arrived + script.token_ready_s(max(last_token, 0)))
+        if fault is not None and fault.kind == "no_usage":
+            frames = [frame for frame in frames if frame["choices"]]
+        cut = fault is not None and fault.kind == "cut_stream"
+        if cut:
+            frames = [frame for frame in frames if frame["choices"]][: fault.after_frames]
+        events = [sse_event(json.dumps(frame)) for frame in frames]
+        if not cut:
+            events.append(sse_event("[DONE]"))
         # The length is not known up front, so HTTP/1.1 gets chunked transfer encoding and the
         # connection stays usable. HTTP/1.0 has no chunks: the end of the stream is the close.
         chunked = self.request_version != "HTTP/1.0"
@@ -212,11 +387,16 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         self.end_headers()
         try:
-            for event in events:
+            for number, event in enumerate(events):
+                if number < len(ready):
+                    _sleep_until(ready[number])
                 # One write per event, so a client sees each frame as it is sent.
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(event), event) if chunked else event)
                 self.wfile.flush()
-            if chunked:
+            if cut:
+                # No [DONE] and no closing chunk: the client sees the stream end too soon.
+                self.close_connection = True
+            elif chunked:
                 self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):
             # The client went away in the middle of the stream. Nothing is left to tell it.
@@ -260,27 +440,61 @@ class _Handler(BaseHTTPRequestHandler):
         except BadRequest as error:
             self._send_error(400, str(error))
             return
+        arrived = time.monotonic()
+        fault = self.server.script.faults.get(self.server.next_request_number())
+        if fault is not None and fault.kind == "http_500":
+            self._send_error(500, "scripted fault: http_500")
+            return
+        if fault is not None and fault.kind == "empty_stream":
+            completion = replace(completion, tokens=())
         if completion.stream:
-            self._send_stream(completion)
+            self._send_stream(completion, fault, arrived)
         else:
-            self._send_json(200, plain_response(completion))
+            self._send_plain(completion, fault, arrived)
 
 
 class MockServer:
     """The mock on a background thread. Use it as a context manager in tests.
 
     Port 0 asks the operating system for a free port, which is what tests should use.
-    tokens_per_chunk is how many tokens one stream frame carries.
+    tokens_per_chunk is how many tokens one stream frame carries. It can come from the script
+    instead, but not from both. script sets timing and faults, see parse_script.
     """
 
-    def __init__(self, model: str = DEFAULT_MODEL, port: int = 0, tokens_per_chunk: int = DEFAULT_TOKENS_PER_CHUNK):
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        port: int = 0,
+        tokens_per_chunk: int | None = None,
+        script: Script | None = None,
+    ):
+        script = script or Script()
+        if tokens_per_chunk is not None and script.tokens_per_chunk is not None:
+            raise ValueError("tokens_per_chunk is set both here and in the script")
+        if tokens_per_chunk is None:
+            tokens_per_chunk = script.tokens_per_chunk or DEFAULT_TOKENS_PER_CHUNK
         if isinstance(tokens_per_chunk, bool) or not isinstance(tokens_per_chunk, int) or tokens_per_chunk < 1:
             raise ValueError("tokens_per_chunk must be an integer of at least 1")
         self._httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
         self._httpd.daemon_threads = True
         self._httpd.model = model
         self._httpd.tokens_per_chunk = tokens_per_chunk
+        self._httpd.script = script
+        self._httpd.completions_seen = 0
+        lock = threading.Lock()
+
+        def next_request_number() -> int:
+            with lock:
+                self._httpd.completions_seen += 1
+                return self._httpd.completions_seen
+
+        self._httpd.next_request_number = next_request_number
         self._thread: threading.Thread | None = None
+
+    @property
+    def completions_seen(self) -> int:
+        """Completion requests that passed the checks and got a number, so far."""
+        return self._httpd.completions_seen
 
     @property
     def port(self) -> int:
@@ -323,14 +537,19 @@ def main() -> None:
     ap.add_argument(
         "--tokens-per-chunk",
         type=int,
-        default=DEFAULT_TOKENS_PER_CHUNK,
-        help="tokens in one stream frame, at least 1",
+        default=None,
+        help=f"tokens in one stream frame, at least 1 (default {DEFAULT_TOKENS_PER_CHUNK})",
     )
+    ap.add_argument("--script", help="JSON file with timing and faults, see parse_script")
     args = ap.parse_args()
-    if args.tokens_per_chunk < 1:
+    if args.tokens_per_chunk is not None and args.tokens_per_chunk < 1:
         ap.error("--tokens-per-chunk must be at least 1")
-
-    server = MockServer(model=args.model, port=args.port, tokens_per_chunk=args.tokens_per_chunk)
+    try:
+        script = load_script(args.script) if args.script else Script()
+        server = MockServer(model=args.model, port=args.port, tokens_per_chunk=args.tokens_per_chunk, script=script)
+    except (OSError, ValueError) as error:
+        print(f"mock_server: {error}", file=sys.stderr)
+        sys.exit(2)
     print(f"mock inference server on {server.url}, model {args.model}. Ctrl-C stops it.", flush=True)
     try:
         server.serve_forever()

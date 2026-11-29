@@ -261,3 +261,63 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   layout and the one the Go tests use. What vLLM and SGLang send byte for byte at the pinned
   versions was not captured on a GPU. The Go client reads either layout, so this does not change
   a measurement. If a later GPU run shows a difference that matters, the mock will follow it.
+
+## Nov 29, 2026: slice 4 (mock server script file for timing and faults)
+
+**Actions result of the last push**
+
+- Run 46201212559, workflow `test`, on `autopilot` at f2266a7 (slice 3): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- No GPU workflow exists yet. Nothing has been spent.
+
+**Slice 4 done**
+
+- `bench/mock_server.py` takes a script: `MockServer(script=parse_script({...}))` in tests,
+  `--script FILE` on the command line. The format is in the docstring of `parse_script`. Every
+  key is optional, and an empty script changes nothing.
+- Timing: `ttft_ms` (time to the first output token), `per_token_ms` (each token after the
+  first) and `slowdown` (multiplies both). Token number N is ready at
+  `slowdown * (ttft_ms + N * per_token_ms)` after the request arrived. A stream frame leaves when
+  the last token it carries is ready. A plain call answers when its last token is ready. The
+  mock only sleeps, so every delay is at least the scripted one and never shorter.
+- `tokens_per_chunk` can also come from the script. Setting it both in the script and on the
+  server is refused, so there is never a question of which one won.
+- Faults, each on a list of request numbers: `http_500` (a JSON 500 at once), `no_usage` (the
+  answer without the usage frame, or without the usage field on a plain call), `empty_stream`
+  (no text and `completion_tokens` 0, after the scripted time to first token), `cut_stream`
+  (`after_frames` text frames, default 1, then the connection is closed with no `[DONE]` and no
+  closing chunk; a plain call gets half of the body its header promised).
+- Requests are numbered from 1 in the order the server accepts them. Only completion requests
+  that pass the request checks get a number, so a 400 never moves a fault to another request.
+  `server.completions_seen` reports the count. One request gets at most one fault, and a script
+  that gives one request two faults is refused.
+- A bad script is a `ScriptError` with the field named. On the command line it exits with
+  code 2 and the message on stderr.
+- No other file changed. No dependency was added, `uv.lock` is unchanged.
+
+**Tests**
+
+- Test first: `tests/test_mock_script.py` has 47 test cases. Before the change all 47 failed.
+  After the change all 47 pass. The timing tests check lower bounds only, so a slow machine
+  cannot make them fail. The new file was run three more times on its own: 47 passed each time.
+- How the Go client reacts to each fault was read from `internal/openai/stream.go`, not run:
+  `http_500` and `empty_stream` give an error, `no_usage` gives "engine reported no
+  completion_tokens", and a cut stream gives a read error. Slice 6 runs the real Go client
+  against the mock in CI.
+- `uv run pytest -q` in the cloud run (Python 3.13.18): 118 passed (71 old, 47 new).
+- The same suite under Python 3.11, the version CI uses: 118 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 16 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 5: mock server batches, token lists and seeds (`prompt` as a list with one choice per
+  prompt, `logprobs` returning the token list, `seed`), and a scripted fault that changes output
+  from a chosen token position when the batch size or the number of requests in flight passes a
+  limit.
+
+**Armaan must do**
+
+- Nothing is required.
