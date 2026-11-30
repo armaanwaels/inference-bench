@@ -321,3 +321,71 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 **Armaan must do**
 
 - Nothing is required.
+
+## Nov 30, 2026: slice 5 (mock server batches, token lists, seeds, batch fault)
+
+**Actions result of the last push**
+
+- Run 46322945137, workflow `test`, on `autopilot` at abc94e2 (slice 4): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- No GPU workflow exists yet. Nothing has been spent.
+
+**Slice 5 done**
+
+- `bench/mock_server.py` takes `"prompt"` as a list of strings and answers with one choice per
+  prompt, in order, each with its `index`. Usage is summed over the batch. A plain call on a batch
+  answers when the last token of its longest output is ready, under the script's timing.
+- Refused with a 400 and a message: an empty list, a list item that is not a string (token id
+  lists are not supported), and a list with `"stream": true`. The mock never answers those in
+  another shape. A refused request gets no request number, as before.
+- `"logprobs": N` (0 to 20) returns the token list of each choice: `tokens`, `token_logprobs`,
+  `text_offset` (characters from the start of the output text) and `top_logprobs`. The mock has
+  no alternative tokens, so each `top_logprobs` entry holds only the chosen token, and with
+  `logprobs` 0 it is null. The log probabilities are made up, between -4 and 0, and are a pure
+  function of the request, like the tokens. On a stream each frame carries the token list of its
+  own tokens, and the frames add up to the plain answer.
+- `seed` already existed. It now applies to every prompt of a batch, which the tests check.
+- New script key `batch_fault`: `{"from_position": P, "batch_size_above": B, "in_flight_above": F}`,
+  with at least one of the two limits. On a request whose prompt list has more than B prompts, or
+  that was accepted while more than F completion requests were being served (itself included),
+  every output token from position P on is a different token from the clean one. Tokens before P
+  are unchanged, so the first differing position is exactly P. It applies to plain calls and to
+  streams. The count in flight is taken when a request is accepted, so requests sent one at a
+  time are always clean. `server.in_flight` reports the count.
+- `generate_tokens` has a new optional argument `diverge_from`, used by the fault. Without it the
+  tokens are the same as before, so no earlier test changed its expectations.
+- One old test changed: `test_features_of_later_slices_are_refused_not_ignored` in
+  `tests/test_mock_server.py` refused plain prompt lists, which are now valid. It is now
+  `test_unsupported_shapes_are_refused_not_ignored` and checks that a list with streaming is
+  refused.
+- No other file changed. No dependency was added, `uv.lock` is unchanged.
+
+**Tests**
+
+- Test first: `tests/test_mock_batch.py` has 45 test cases. Before the change 30 of them failed.
+  The 15 that passed already were refusals the old code gave for another reason (4 bad prompt
+  lists and the list with streaming, refused because lists were not supported; 8 bad
+  `batch_fault` scripts, refused as an unknown key) and 2 cases where `logprobs` was null either
+  way. After the change all 45 pass. The new file was run three more times on its own: 45 passed
+  each time.
+- `uv run pytest -q` under Python 3.13.18: 162 passed (117 old, 45 new; the old count was 118, and
+  the replaced test had 2 cases where its new form has 1).
+- The same suite under Python 3.11.18, the version CI uses: 162 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 17 files already
+  formatted.
+- By hand: `python bench/mock_server.py --script FILE` starts with a valid `batch_fault`, and a
+  `batch_fault` with no limit exits with code 2 and the message on stderr.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 6: a pytest that builds `cmd/loadgen` and runs it against the mock (skips where Go cannot
+  build), a new CI job with Go and Python that runs it, and `make mock`.
+
+**Armaan must do**
+
+- Nothing is required.
+- Worth knowing: the in-flight condition of the batch fault is decided once, when a request is
+  accepted. A real engine reshapes its batch while a request runs. The mock is simpler on purpose,
+  so a test can say exactly which request is wrong and from which position.

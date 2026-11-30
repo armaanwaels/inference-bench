@@ -239,8 +239,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   token, time per token, a slowdown factor, and faults: HTTP 500 on chosen requests, a missing
   usage frame, a stream with no text, a stream cut off early. Test: each fault appears exactly
   where the script says, and delays are at least what the script says.
-- [ ] **5. Mock server: batches, token lists, seeds, and a batch-dependent fault.** `prompt` as a
-  list (one choice per prompt, with `index`), `logprobs` returning the token list, `seed`. One
+- [x] **5. Mock server: batches, token lists, seeds, and a batch-dependent fault.** Done Nov 30, 2026.
+  `prompt` as a list (one choice per prompt, with `index`), `logprobs` returning the token list, `seed`. One
   scripted fault makes the output change from a chosen token position when the batch size or the
   number of requests in flight passes a limit. This is the defect the correctness suite exists to
   catch. Test: clean mode is identical across batch sizes, fault mode differs from the stated

@@ -9,9 +9,14 @@ With "stream": true the same tokens arrive as server-sent events, in the shape
 internal/openai/stream.go parses: one "data:" frame per chunk of tokens, a last frame with the
 usage when stream_options.include_usage is set, then "data: [DONE]".
 
+"prompt" may also be a list of strings, answered as one choice per prompt with its "index".
+"logprobs": N returns the token list of each choice, which is what the correctness suite hashes.
+
 A script file can set timing (time to first token, time per token, a slowdown factor) and faults
 on chosen requests: an HTTP 500, a missing usage frame, a stream with no text, or a stream cut off
-early. The format is in the docstring of parse_script.
+early. It can also set a batch fault: output that changes from a chosen token position on when the
+batch size or the number of requests in flight passes a limit. The format is in the docstring of
+parse_script.
 
 Standard library only. It listens on 127.0.0.1.
 """
@@ -31,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DEFAULT_MODEL = "mock-model"
 DEFAULT_MAX_TOKENS = 16
 DEFAULT_TOKENS_PER_CHUNK = 1
+MAX_LOGPROBS = 20
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
 # Short common words. Every mock token is one of these with a leading space, so a test can
@@ -52,7 +58,8 @@ class ScriptError(ValueError):
 
 
 FAULT_KINDS = ("http_500", "no_usage", "empty_stream", "cut_stream")
-_SCRIPT_KEYS = {"ttft_ms", "per_token_ms", "slowdown", "tokens_per_chunk", "faults"}
+_SCRIPT_KEYS = {"ttft_ms", "per_token_ms", "slowdown", "tokens_per_chunk", "faults", "batch_fault"}
+_BATCH_FAULT_KEYS = {"from_position", "batch_size_above", "in_flight_above"}
 
 
 @dataclass(frozen=True)
@@ -64,6 +71,25 @@ class Fault:
 
 
 @dataclass(frozen=True)
+class BatchFault:
+    """Output that changes from token position from_position on, when the batch is too big.
+
+    The fault applies to a request whose prompt list is longer than batch_size_above, or that
+    arrived while more than in_flight_above completion requests were being served, itself
+    included. At least one of the two limits is set. It applies to every choice of that request.
+    """
+
+    from_position: int
+    batch_size_above: int | None = None
+    in_flight_above: int | None = None
+
+    def applies(self, batch_size: int, in_flight: int) -> bool:
+        if self.batch_size_above is not None and batch_size > self.batch_size_above:
+            return True
+        return self.in_flight_above is not None and in_flight > self.in_flight_above
+
+
+@dataclass(frozen=True)
 class Script:
     """Timing and faults for a mock server. The default script changes nothing."""
 
@@ -72,6 +98,7 @@ class Script:
     slowdown: float = 1.0
     tokens_per_chunk: int | None = None
     faults: Mapping[int, Fault] = field(default_factory=dict)
+    batch_fault: BatchFault | None = None
 
     def token_ready_s(self, position: int) -> float:
         """Seconds after the request arrived at which output token number `position` is ready."""
@@ -111,7 +138,8 @@ def parse_script(raw: object) -> Script:
             {"kind": "no_usage", "requests": [3]},
             {"kind": "empty_stream", "requests": [4]},
             {"kind": "cut_stream", "requests": [6], "after_frames": 2}
-          ]
+          ],
+          "batch_fault": {"from_position": 3, "batch_size_above": 4, "in_flight_above": 8}
         }
 
     Requests are numbered from 1 in the order the server accepts them. Only completion requests
@@ -122,6 +150,12 @@ def parse_script(raw: object) -> Script:
     empty_stream an answer with no text and completion_tokens 0
     cut_stream   after_frames text frames (default 1), then the connection is closed with no
                  [DONE] and no closing chunk. A plain call gets half of its body.
+
+    batch_fault  every output token from from_position on is a different token from the clean
+                 one, on a request whose prompt list has more than batch_size_above prompts, or
+                 that arrived while more than in_flight_above completion requests were being
+                 served (itself included). Set at least one limit. The count in flight is taken
+                 when the request is accepted, so requests sent one at a time are always clean.
     """
     if not isinstance(raw, dict):
         raise ScriptError("the script must be a JSON object")
@@ -165,7 +199,25 @@ def parse_script(raw: object) -> Script:
         slowdown=_script_number(raw, "slowdown", 1, positive=True),
         tokens_per_chunk=tokens_per_chunk,
         faults=faults,
+        batch_fault=_parse_batch_fault(raw["batch_fault"]) if "batch_fault" in raw else None,
     )
+
+
+def _parse_batch_fault(entry: object) -> BatchFault:
+    where = "batch_fault: "
+    if not isinstance(entry, dict):
+        raise ScriptError(f"{where}must be a JSON object")
+    unknown = sorted(set(entry) - _BATCH_FAULT_KEYS)
+    if unknown:
+        raise ScriptError(f"{where}unknown keys: {', '.join(unknown)}")
+    if "from_position" not in entry:
+        raise ScriptError(f"{where}from_position is required")
+    limits = {
+        key: _script_count(entry, key, 1, where) for key in ("batch_size_above", "in_flight_above") if key in entry
+    }
+    if not limits:
+        raise ScriptError(f"{where}set batch_size_above, in_flight_above or both")
+    return BatchFault(from_position=_script_count(entry, "from_position", 0, where), **limits)
 
 
 def load_script(path) -> Script:
@@ -184,13 +236,27 @@ def _sleep_until(deadline: float) -> None:
         time.sleep(remaining)
 
 
-def generate_tokens(prompt: str, seed: int, count: int) -> list[str]:
-    """The output tokens for a request. A pure function of (prompt, seed, position)."""
+def generate_tokens(prompt: str, seed: int, count: int, diverge_from: int | None = None) -> list[str]:
+    """The output tokens for a request. A pure function of (prompt, seed, position).
+
+    With diverge_from set, every token from that position on is a different token from the clean
+    one, still a pure function of the same inputs. That is the output of the batch fault.
+    """
     tokens = []
     for position in range(count):
         digest = hashlib.sha256(f"{seed}\x00{position}\x00{prompt}".encode()).digest()
-        tokens.append(" " + VOCAB[int.from_bytes(digest[:8], "big") % len(VOCAB)])
+        index = int.from_bytes(digest[:8], "big") % len(VOCAB)
+        if diverge_from is not None and position >= diverge_from:
+            # A step of 1 to len(VOCAB) - 1 words never lands on the clean word.
+            index = (index + 1 + int.from_bytes(digest[8:16], "big") % (len(VOCAB) - 1)) % len(VOCAB)
+        tokens.append(" " + VOCAB[index])
     return tokens
+
+
+def token_logprob(prompt: str, seed: int, position: int, token: str) -> float:
+    """A made-up log probability for one output token, between -4 and 0. Pure, like the tokens."""
+    digest = hashlib.sha256(f"logprob\x00{seed}\x00{position}\x00{token}\x00{prompt}".encode()).digest()
+    return -round(int.from_bytes(digest[:2], "big") / 65535 * 4, 4)
 
 
 def count_prompt_tokens(prompt: str) -> int:
@@ -219,23 +285,62 @@ def _boolean(container: dict, key: str) -> bool:
 
 @dataclass(frozen=True)
 class Completion:
-    """One checked /v1/completions request, with the output it gets."""
+    """One checked /v1/completions request, with the output it gets: one token tuple per prompt."""
 
     request_id: str
     created: int
     model: str
-    tokens: tuple[str, ...]
-    prompt_tokens: int
+    prompts: tuple[str, ...]
+    seed: int
+    max_tokens: int
+    outputs: tuple[tuple[str, ...], ...]
     stream: bool
     include_usage: bool
+    logprobs: int | None = None
+
+    @property
+    def tokens(self) -> tuple[str, ...]:
+        """The output of a request with one prompt, the only kind that may stream."""
+        if len(self.outputs) != 1:
+            raise ValueError("tokens is only defined for a request with one prompt")
+        return self.outputs[0]
+
+    def with_outputs(self, diverge_from: int | None = None, empty: bool = False) -> Completion:
+        """The same request with its output made again: diverged by the batch fault, or empty."""
+        outputs = tuple(
+            () if empty else tuple(generate_tokens(prompt, self.seed, self.max_tokens, diverge_from))
+            for prompt in self.prompts
+        )
+        return replace(self, outputs=outputs)
 
     @property
     def usage(self) -> dict:
+        prompt_tokens = sum(count_prompt_tokens(prompt) for prompt in self.prompts)
+        completion_tokens = sum(len(output) for output in self.outputs)
         return {
-            "prompt_tokens": self.prompt_tokens,
-            "completion_tokens": len(self.tokens),
-            "total_tokens": self.prompt_tokens + len(self.tokens),
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
         }
+
+    def logprobs_for(self, index: int, start: int, end: int) -> dict | None:
+        """The token list of choice `index` for output positions start to end, or None if not asked.
+
+        Offsets count characters from the start of the whole output text, as in the OpenAI API.
+        The mock has no alternatives, so each top_logprobs entry holds only the chosen token.
+        """
+        if self.logprobs is None:
+            return None
+        output, prompt = self.outputs[index], self.prompts[index]
+        tokens = list(output[start:end])
+        values = [token_logprob(prompt, self.seed, start + n, token) for n, token in enumerate(tokens)]
+        offset = sum(len(token) for token in output[:start])
+        offsets = []
+        for token in tokens:
+            offsets.append(offset)
+            offset += len(token)
+        top = [{token: value} for token, value in zip(tokens, values, strict=True)] if self.logprobs > 0 else None
+        return {"tokens": tokens, "token_logprobs": values, "top_logprobs": top, "text_offset": offsets}
 
     def envelope(self) -> dict:
         """The fields that a plain response and every stream frame share."""
@@ -250,11 +355,22 @@ def parse_request(body: object, model: str = DEFAULT_MODEL) -> Completion:
         raise BadRequest("prompt is required")
     prompt = body["prompt"]
     if isinstance(prompt, list):
-        raise BadRequest("a list of prompts is not supported by this mock yet")
-    if not isinstance(prompt, str):
-        raise BadRequest("prompt must be a string")
+        if not prompt:
+            raise BadRequest("a prompt list must not be empty")
+        if not all(isinstance(item, str) for item in prompt):
+            raise BadRequest("every prompt in a list must be a string (token id lists are not supported)")
+        prompts = tuple(prompt)
+    elif isinstance(prompt, str):
+        prompts = (prompt,)
+    else:
+        raise BadRequest("prompt must be a string or a list of strings")
     max_tokens = _integer(body, "max_tokens", DEFAULT_MAX_TOKENS, minimum=0)
     seed = _integer(body, "seed", 0)
+    logprobs = None
+    if body.get("logprobs") is not None:
+        logprobs = _integer(body, "logprobs", 0, minimum=0)
+        if logprobs > MAX_LOGPROBS:
+            raise BadRequest(f"logprobs must be at most {MAX_LOGPROBS}")
 
     stream = _boolean(body, "stream")
     include_usage = False
@@ -265,31 +381,38 @@ def parse_request(body: object, model: str = DEFAULT_MODEL) -> Completion:
         if not stream:
             raise BadRequest("stream_options is only allowed when stream is true")
         include_usage = _boolean(options, "include_usage")
+    if stream and isinstance(prompt, list):
+        raise BadRequest("a list of prompts with stream true is not supported by this mock")
 
-    request_id = hashlib.sha256(f"{seed}\x00{max_tokens}\x00{prompt}".encode()).hexdigest()[:16]
-    return Completion(
+    id_text = prompt if isinstance(prompt, str) else json.dumps(prompt)
+    request_id = hashlib.sha256(f"{seed}\x00{max_tokens}\x00{id_text}".encode()).hexdigest()[:16]
+    completion = Completion(
         request_id=f"cmpl-mock-{request_id}",
         created=int(time.time()),
         model=body.get("model") or model,
-        tokens=tuple(generate_tokens(prompt, seed, max_tokens)),
-        prompt_tokens=count_prompt_tokens(prompt),
+        prompts=prompts,
+        seed=seed,
+        max_tokens=max_tokens,
+        outputs=(),
         stream=stream,
         include_usage=include_usage,
+        logprobs=logprobs,
     )
+    return completion.with_outputs()
 
 
-def _choice(text: str, finish_reason: str | None) -> dict:
-    return {"index": 0, "text": text, "logprobs": None, "finish_reason": finish_reason}
+def _choice(index: int, text: str, logprobs: dict | None, finish_reason: str | None) -> dict:
+    return {"index": index, "text": text, "logprobs": logprobs, "finish_reason": finish_reason}
 
 
 def plain_response(completion: Completion) -> dict:
-    """The whole output in one JSON body, for a request without streaming."""
+    """The whole output in one JSON body, for a request without streaming. One choice per prompt."""
     # The mock never stops early, like an engine run with ignore_eos.
-    return {
-        **completion.envelope(),
-        "choices": [_choice("".join(completion.tokens), "length")],
-        "usage": completion.usage,
-    }
+    choices = [
+        _choice(index, "".join(output), completion.logprobs_for(index, 0, len(output)), "length")
+        for index, output in enumerate(completion.outputs)
+    ]
+    return {**completion.envelope(), "choices": choices, "usage": completion.usage}
 
 
 def stream_frames(completion: Completion, tokens_per_chunk: int = DEFAULT_TOKENS_PER_CHUNK) -> list[dict]:
@@ -300,15 +423,14 @@ def stream_frames(completion: Completion, tokens_per_chunk: int = DEFAULT_TOKENS
     with no choices, reports it.
     """
     tokens = completion.tokens
-    chunks = [tokens[i : i + tokens_per_chunk] for i in range(0, len(tokens), tokens_per_chunk)]
+    starts = list(range(0, len(tokens), tokens_per_chunk)) or [0]
     # With no tokens one empty frame still closes the choice.
-    chunks = chunks or [()]
     frames = []
-    for number, chunk in enumerate(chunks, start=1):
-        frame = {
-            **completion.envelope(),
-            "choices": [_choice("".join(chunk), "length" if number == len(chunks) else None)],
-        }
+    for number, start in enumerate(starts, start=1):
+        end = start + tokens_per_chunk
+        logprobs = completion.logprobs_for(0, start, end)
+        finish = "length" if number == len(starts) else None
+        frame = {**completion.envelope(), "choices": [_choice(0, "".join(tokens[start:end]), logprobs, finish)]}
         if completion.include_usage:
             frame["usage"] = None
         frames.append(frame)
@@ -341,7 +463,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_plain(self, completion: Completion, fault: Fault | None, arrived: float) -> None:
         script = self.server.script
-        _sleep_until(arrived + script.token_ready_s(max(len(completion.tokens) - 1, 0)))
+        # A batch answers when the last token of its longest output is ready.
+        longest = max(len(output) for output in completion.outputs)
+        _sleep_until(arrived + script.token_ready_s(max(longest - 1, 0)))
         payload = plain_response(completion)
         if fault is not None and fault.kind == "no_usage":
             del payload["usage"]
@@ -441,16 +565,24 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_error(400, str(error))
             return
         arrived = time.monotonic()
-        fault = self.server.script.faults.get(self.server.next_request_number())
-        if fault is not None and fault.kind == "http_500":
-            self._send_error(500, "scripted fault: http_500")
-            return
-        if fault is not None and fault.kind == "empty_stream":
-            completion = replace(completion, tokens=())
-        if completion.stream:
-            self._send_stream(completion, fault, arrived)
-        else:
-            self._send_plain(completion, fault, arrived)
+        number, in_flight = self.server.accept_request()
+        try:
+            script = self.server.script
+            fault = script.faults.get(number)
+            if fault is not None and fault.kind == "http_500":
+                self._send_error(500, "scripted fault: http_500")
+                return
+            batch = script.batch_fault
+            if batch is not None and batch.applies(len(completion.prompts), in_flight):
+                completion = completion.with_outputs(diverge_from=batch.from_position)
+            if fault is not None and fault.kind == "empty_stream":
+                completion = completion.with_outputs(empty=True)
+            if completion.stream:
+                self._send_stream(completion, fault, arrived)
+            else:
+                self._send_plain(completion, fault, arrived)
+        finally:
+            self.server.finish_request_count()
 
 
 class MockServer:
@@ -481,20 +613,33 @@ class MockServer:
         self._httpd.tokens_per_chunk = tokens_per_chunk
         self._httpd.script = script
         self._httpd.completions_seen = 0
+        self._httpd.in_flight = 0
         lock = threading.Lock()
 
-        def next_request_number() -> int:
+        def accept_request() -> tuple[int, int]:
+            """Number a checked completion request. Returns (its number, requests in flight now)."""
             with lock:
                 self._httpd.completions_seen += 1
-                return self._httpd.completions_seen
+                self._httpd.in_flight += 1
+                return self._httpd.completions_seen, self._httpd.in_flight
 
-        self._httpd.next_request_number = next_request_number
+        def finish_request_count() -> None:
+            with lock:
+                self._httpd.in_flight -= 1
+
+        self._httpd.accept_request = accept_request
+        self._httpd.finish_request_count = finish_request_count
         self._thread: threading.Thread | None = None
 
     @property
     def completions_seen(self) -> int:
         """Completion requests that passed the checks and got a number, so far."""
         return self._httpd.completions_seen
+
+    @property
+    def in_flight(self) -> int:
+        """Completion requests being served right now."""
+        return self._httpd.in_flight
 
     @property
     def port(self) -> int:
