@@ -245,7 +245,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   number of requests in flight passes a limit. This is the defect the correctness suite exists to
   catch. Test: clean mode is identical across batch sizes, fault mode differs from the stated
   position on.
-- [ ] **6. Go load generator against the mock, in CI.** A pytest that builds `cmd/loadgen`, runs
+- [x] **6. Go load generator against the mock, in CI.** Done Dec 1, 2026. The CI job is its own
+  workflow, `.github/workflows/loadgen-mock.yml`, so `test.yml` stays as Armaan wrote it. A pytest that builds `cmd/loadgen`, runs
   it against the mock and checks the summary (request count, token count, zero errors). It skips
   when Go cannot build. A new CI job with both Go and Python runs it, using only
   `actions/checkout`, `actions/setup-go` and `actions/setup-python`. `make mock` starts the mock

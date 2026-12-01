@@ -389,3 +389,69 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 - Worth knowing: the in-flight condition of the batch fault is decided once, when a request is
   accepted. A real engine reshapes its batch while a request runs. The mock is simpler on purpose,
   so a test can say exactly which request is wrong and from which position.
+
+## Dec 1, 2026: slice 6 (Go load generator against the mock, in CI)
+
+**Actions result of the last push**
+
+- Run 46536230492, workflow `test`, on `autopilot` at d8b5ad6 (slice 5): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- No GPU workflow exists yet. Nothing has been spent.
+
+**Slice 6 done**
+
+- `tests/test_loadgen_mock.py` runs the real Go load generator (`cmd/loadgen`) against the mock
+  server and reads its output files. It checks:
+  - a clean run at 1 and at 4 requests in flight: exit code 0, the summary on stdout equals the
+    summary file, 8 records with no error, output tokens equal to requests times `max_tokens`,
+    warmup requests reach the server but not the records, and the mean prompt tokens match the
+    records;
+  - `-prefix-caching=false` writes the file with the `-nocache` name;
+  - each of the four scripted faults (`http_500`, `no_usage`, `empty_stream`, `cut_stream`) on
+    one measured request: exit code 3, exactly one error, on the right request, with the message
+    the Go client gives for it;
+  - scripted time to first token and time per token show up in the measured times (lower bounds
+    only).
+- Where the binary comes from: the environment variable `LOADGEN_BIN` if it is set, and then a
+  missing binary is a failure, never a skip (a test checks this). Otherwise the test tries
+  `go build`, and skips when Go cannot build, as in this cloud run.
+- New workflow `.github/workflows/loadgen-mock.yml`: on every push, read-only rights, 15 minute
+  job limit, no secrets, only `actions/checkout`, `actions/setup-go` and `actions/setup-python`.
+  It builds the binary with the Go version from `go.mod`, installs pytest 9.1.1 (the version in
+  `uv.lock`) with pip, and runs the test file with `LOADGEN_BIN` set. Tests in the same file read
+  the workflow text and fail on another trigger, another action, a missing time limit, write
+  rights, a secret, shell tracing or an environment dump. `test.yml` was not changed.
+- `make mock` starts the mock on 127.0.0.1:8000. `make mock MOCK_ARGS="--script FILE"` passes
+  arguments through. `smoke` was missing from the Makefile's `.PHONY` line and was added there in
+  the same edit.
+- No Go code and no file under `bench/` changed. No dependency was added, `uv.lock` is unchanged.
+
+**Tests**
+
+- Test first: the new file has 14 test cases. Before the change 5 failed (no `make mock`, no
+  workflow file), 1 passed (the `LOADGEN_BIN` failure check) and 8 skipped (no Go build here).
+  After the change 6 pass and 8 skip in this cloud run.
+- A check by hand, not the CI result: in a throwaway copy of `cmd/`, `internal/` and `go.mod`
+  outside the repository, with the `go` line lowered to 1.24 so the local Go 1.24.7 could build
+  it, the load generator built, and all 14 tests passed against that binary, three times in a
+  row. Nothing from that copy was committed. The real result is the `loadgen-mock` CI run on Go
+  1.27.1, read by the next run.
+- `uv run pytest -q` under Python 3.13.18: 168 passed, 8 skipped (162 old, 6 new that run here).
+- The same suite under Python 3.11.18, the version CI uses: 168 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 18 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 7: the spend ledger (`bench/spend.py` and `results/SPEND.md` with a zero total). The next
+  run first reads two CI results for this push: `test` and the new `loadgen-mock`.
+
+**Armaan must do**
+
+- Nothing is required.
+- Worth knowing: the `python` job of `test.yml` also collects the new test file. On a GitHub
+  runner it will likely build the load generator itself (Go downloads 1.27.1 there) and run the
+  end to end tests, or skip them if the build fails. Either way the `loadgen-mock` job is the one
+  that must not skip.

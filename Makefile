@@ -1,4 +1,4 @@
-.PHONY: loadgen matrix bench report test lint
+.PHONY: loadgen matrix smoke bench report mock test lint
 
 loadgen:           ## build the load generator for the Modal container
 	GOOS=linux GOARCH=amd64 go build -o build/loadgen-linux-amd64 ./cmd/loadgen
@@ -15,6 +15,9 @@ bench: loadgen     ## run the whole matrix on Modal, then write the report
 
 report:            ## regenerate results/summary.md and the chart from results/
 	uv run python bench/report.py
+
+mock:              ## start the scripted mock server on 127.0.0.1:8000, MOCK_ARGS="--script FILE" adds a script
+	uv run python bench/mock_server.py $(MOCK_ARGS)
 
 test:
 	go test ./...

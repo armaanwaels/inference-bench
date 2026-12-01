@@ -1,0 +1,27 @@
+name: loadgen-mock
+# The real Go load generator against the scripted mock server: tests/test_loadgen_mock.py.
+# Written by the autopilot, PLAN.md slice 6. It uses only actions/checkout, actions/setup-go and
+# actions/setup-python, reads no secrets, and has no pull request trigger. LOADGEN_BIN makes the
+# test fail, not skip, if the binary is missing.
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  loadgen-mock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: go build -o build/loadgen ./cmd/loadgen
+      - run: python -m pip install "pytest==9.1.1"
+      - run: python -m pytest -q -rs tests/test_loadgen_mock.py
+        env:
+          LOADGEN_BIN: build/loadgen
