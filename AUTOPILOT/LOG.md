@@ -455,3 +455,61 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   runner it will likely build the load generator itself (Go downloads 1.27.1 there) and run the
   end to end tests, or skip them if the build fails. Either way the `loadgen-mock` job is the one
   that must not skip.
+
+## Dec 2, 2026: slice 7 (spend ledger)
+
+**Actions result of the last push**
+
+- Run 46769059513, workflow `test`, on `autopilot` at 897b49d (slice 6): concluded success. Both
+  jobs passed: `go` (vet, gofmt, Go tests) and `python` (176 passed; on the GitHub runner Go
+  built the load generator, so the 8 end to end tests ran there instead of skipping).
+- Run 46769059636, workflow `loadgen-mock`, on `autopilot` at 897b49d: concluded success, 14
+  passed, none skipped. This is the real result for slice 6: the Go load generator, built with
+  the Go version from `go.mod`, works against the mock, including the four scripted faults.
+- No GPU workflow exists yet. Nothing has been spent.
+
+**Slice 7 done**
+
+- `bench/spend.py`: the ledger format, a parser that checks every row, the running total, and an
+  append that adds one line at the end and never rewrites old rows.
+- `results/SPEND.md` created with no rows, so the total is 0. Nothing has been spent.
+- Columns: date (UTC), request, outcome, GPU, limit minutes, measured minutes, charged minutes,
+  USD per second, cost, running total. The price per second is stored in each row, so a later
+  price change in `bench/matrix.py` does not break old rows.
+- The charging rule: a `success` with a measured time is charged at that time. `failed`,
+  `timeout`, `cancelled`, `unknown`, and a success with no measured time, are charged at the full
+  time limit, or at the measured time if that is longer. Charged minutes round up to a hundredth,
+  the cost rounds up to a ten-thousandth of a dollar.
+- The price is the whole container (L4, 4 cores, 32 GiB) at the prices in `matrix.py`. A run with
+  GPU `none` (the smoke request of slice 12) pays CPU and memory at that same container size,
+  which is an upper bound for the smaller smoke containers.
+- A damaged ledger is a `LedgerError`, never a zero total, and nothing is appended to it: a
+  missing or empty file, no header or two headers, a missing separator line, a row with the wrong
+  number of columns or a value that does not parse, charged minutes that do not follow the rule,
+  a cost that does not equal minutes times price, a running total that does not add up (which
+  also catches a deleted row), and text after the table.
+- `python bench/spend.py total` prints the total, and exits 2 with the reason on stderr when the
+  ledger is damaged. The run driver of slice 10 will use `append` and `total`.
+- `bench/report.py` reads only `results/*.json`, so the new file does not change the report. No
+  other file changed. No dependency was added, `uv.lock` is unchanged.
+
+**Tests**
+
+- Test first: `tests/test_spend.py` has 42 test cases. Before the change the file failed at import
+  (no module `spend`). After the change 41 passed and 1 failed (the committed ledger did not exist
+  yet). After `results/SPEND.md` was created, all 42 pass. Every number in the file is a fixture.
+- `uv run pytest -q` under Python 3.11.18, the version CI uses: 210 passed, 8 skipped (168 old,
+  42 new; the 8 skipped are the end to end tests that need a Go build).
+- The same suite under Python 3.13.18: 210 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 21 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 8: the request file format and the budget check (`bench/gpu_request.py`).
+
+**Armaan must do**
+
+- Nothing is required.

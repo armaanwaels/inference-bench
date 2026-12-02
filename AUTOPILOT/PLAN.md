@@ -254,7 +254,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 
 ### Part B: GPU run workflow (added in the Nov 26 revision)
 
-- [ ] **7. Spend ledger.** `bench/spend.py`: the format of `results/SPEND.md` (one table row per
+- [x] **7. Spend ledger.** Done Dec 2, 2026. `bench/spend.py`: the format of `results/SPEND.md` (one table row per
   run: date, request, outcome, GPU minutes, cost, running total), a parser, the running total, and
   an append that never rewrites old rows. A run with an unknown or failed outcome is charged at
   its full time limit. Creates `results/SPEND.md` with a zero total. Test: round trip, total,
