@@ -1,0 +1,315 @@
+"""GPU run requests and the budget check that runs before anything is launched.
+
+A request is one file, `runs/requests/<YYYY-MM-DD>-<name>.json`. One file is one run. The file
+name is the request name in the ledger (`results/SPEND.md`), and its date is the day of the push
+in UTC. The file holds one JSON object:
+
+    {
+      "kind": "smoke" or "repeats",
+      "question": "what this run answers, one line",
+      "limit_minutes": 45,
+      "selection": {"engines": ["vllm", "sglang"], "cache": ["on", "off"], "concurrency": [1, 8, 32]},
+      "repeats": 1
+    }
+
+- "smoke" builds the images and checks them on CPU (the `smoke` entry point of `modal_app.py`).
+  It takes no "selection" and no "repeats". It uses no GPU.
+- "repeats" runs the selected cells of the matrix on one L4, "repeats" passes in a row (1 to 10).
+  "selection" is required. Each of its keys is optional and defaults to everything, like the
+  arguments of the `main` entry point of `modal_app.py`.
+- Other kinds (correctness, candidate) are added by later slices. Until then they are refused.
+- Unknown keys and repeated keys are refused, so a typo never falls back to a default.
+
+The estimate:
+
+- "repeats": `matrix.estimate` of the selected cells, times the number of passes, priced at the
+  whole container rate the ledger uses (`spend.usd_per_second`).
+- "smoke": `matrix.py` has no time model for it, so the estimate is the time limit itself.
+- The worst case is the full time limit charged the way the ledger charges a run whose outcome
+  is unknown.
+
+The decision is "go" only when every check passes. Otherwise it is "abort" with every reason:
+
+- the time limit is above 60 minutes;
+- the estimated time does not fit in the time limit;
+- the date in the file name is not today (UTC);
+- another request file has the same date, or the ledger already has a row from today;
+- the ledger already has a row for this request;
+- the ledger cannot be read (a damaged ledger is never read as zero);
+- the running total plus the estimate, or plus the worst case, would reach 100 US dollars.
+  Spend must stay under 100, so reaching exactly 100 also aborts.
+
+    python bench/gpu_request.py check FILE [--ledger PATH]
+        exit 0 go, 1 abort, 2 the request file is invalid
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import sys
+from dataclasses import dataclass
+from decimal import ROUND_UP, Decimal
+from pathlib import Path
+
+import matrix
+import spend
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUESTS_DIR = ROOT / "runs" / "requests"
+
+BUDGET_USD = Decimal(100)
+MAX_LIMIT_MINUTES = 60
+MAX_REPEATS = 10
+
+KINDS = ("smoke", "repeats")
+GPU_BY_KIND = {"smoke": "none", "repeats": "L4"}
+KEYS_BY_KIND = {
+    "smoke": {"kind", "question", "limit_minutes"},
+    "repeats": {"kind", "question", "limit_minutes", "selection", "repeats"},
+}
+REQUIRED_BY_KIND = {
+    "smoke": {"kind", "question", "limit_minutes"},
+    "repeats": {"kind", "question", "limit_minutes", "selection"},
+}
+SELECTION_VALUES = {
+    "engines": ("vllm", "sglang"),
+    "cache": ("on", "off"),
+    "concurrency": tuple(sorted(matrix.REQUESTS_BY_CONCURRENCY)),
+}
+
+FILE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([A-Za-z0-9][A-Za-z0-9._-]*)\.json$")
+
+
+class RequestError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Request:
+    name: str
+    date: str
+    kind: str
+    question: str
+    limit_minutes: int
+    gpu: str
+    cells: tuple[matrix.Cell, ...]
+    repeats: int
+
+
+@dataclass(frozen=True)
+class Decision:
+    request: Request
+    estimate_minutes: Decimal
+    estimate_usd: Decimal
+    worst_usd: Decimal
+    ledger_total: Decimal | None
+    reasons: tuple[str, ...]
+
+    @property
+    def go(self) -> bool:
+        return not self.reasons
+
+
+def _no_repeated_keys(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise RequestError(f"key {key!r} appears more than once")
+        seen[key] = value
+    return seen
+
+
+def _positive_int(value, what: str, highest: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise RequestError(f"{what} must be a whole number above zero, got {value!r}")
+    if highest is not None and value > highest:
+        raise RequestError(f"{what} must be at most {highest}, got {value!r}")
+    return value
+
+
+def _selection(value) -> tuple[matrix.Cell, ...]:
+    if not isinstance(value, dict):
+        raise RequestError(f"selection must be an object, got {value!r}")
+    unknown = set(value) - set(SELECTION_VALUES)
+    if unknown:
+        raise RequestError(f"selection has unknown keys: {', '.join(sorted(unknown))}")
+    chosen = {}
+    for key, allowed in SELECTION_VALUES.items():
+        items = value.get(key, list(allowed))
+        if not isinstance(items, list) or not items:
+            raise RequestError(f"selection {key} must be a list with at least one item, got {items!r}")
+        for item in items:
+            # bool is an int in Python; true must not pass for concurrency 1.
+            if isinstance(item, bool) or item not in allowed:
+                raise RequestError(f"selection {key} items must be among {list(allowed)}, got {item!r}")
+        chosen[key] = set(items)
+    cells = tuple(
+        c
+        for c in matrix.matrix()
+        if c.engine in chosen["engines"]
+        and ("on" if c.prefix_caching else "off") in chosen["cache"]
+        and c.concurrency in chosen["concurrency"]
+    )
+    if not cells:
+        raise RequestError("selection matches no cells of the matrix")
+    return cells
+
+
+def parse(path: Path) -> Request:
+    """Read and check one request file. Anything wrong is a RequestError naming the field."""
+    path = Path(path)
+    m = FILE_NAME.match(path.name)
+    if not m:
+        raise RequestError(f"file name must be YYYY-MM-DD-<name>.json, got {path.name!r}")
+    date = m.group(1)
+    try:
+        datetime.date.fromisoformat(date)
+    except ValueError:
+        raise RequestError(f"file name date is not a real date: {date!r}") from None
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_repeated_keys)
+    except json.JSONDecodeError as err:
+        raise RequestError(f"{path.name} is not valid JSON: {err}") from None
+    if not isinstance(body, dict):
+        raise RequestError(f"{path.name} must hold a JSON object")
+
+    kind = body.get("kind")
+    if kind not in KINDS:
+        raise RequestError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
+    unknown = set(body) - KEYS_BY_KIND[kind]
+    if unknown:
+        raise RequestError(f"a {kind} request does not take: {', '.join(sorted(unknown))}")
+    missing = REQUIRED_BY_KIND[kind] - set(body)
+    if missing:
+        raise RequestError(f"a {kind} request needs: {', '.join(sorted(missing))}")
+
+    question = body["question"]
+    if not isinstance(question, str) or not question.strip() or "\n" in question or "\r" in question:
+        raise RequestError("question must be one line of text")
+    limit = _positive_int(body["limit_minutes"], "limit_minutes")
+
+    cells: tuple[matrix.Cell, ...] = ()
+    repeats = 1
+    if kind == "repeats":
+        cells = _selection(body["selection"])
+        repeats = _positive_int(body.get("repeats", 1), "repeats", MAX_REPEATS)
+
+    return Request(path.stem, date, kind, question.strip(), limit, GPU_BY_KIND[kind], cells, repeats)
+
+
+def _estimate_seconds(req: Request) -> Decimal:
+    if req.kind == "smoke":
+        return Decimal(req.limit_minutes * 60)
+    return Decimal(str(matrix.estimate(list(req.cells))["total_seconds"])) * req.repeats
+
+
+def decide(
+    req: Request,
+    *,
+    today: str,
+    other_requests: tuple[str, ...] | list[str],
+    ledger_total: Decimal | None,
+    ledger_requests: tuple[str, ...] | list[str] = (),
+    ledger_dates: tuple[str, ...] | list[str] = (),
+) -> Decision:
+    """Go, or abort with every reason. Pure: the caller reads the files."""
+    seconds = _estimate_seconds(req)
+    rate = spend.usd_per_second(req.gpu)
+    estimate_minutes = (seconds / 60).quantize(spend.MINUTES, rounding=ROUND_UP)
+    estimate_usd = (seconds * rate).quantize(spend.MONEY, rounding=ROUND_UP)
+    worst_usd = spend.cost(spend.Entry(req.date, req.name, "unknown", req.gpu, req.limit_minutes, None))
+
+    reasons = []
+    if req.limit_minutes > MAX_LIMIT_MINUTES:
+        reasons.append(f"time limit {req.limit_minutes} min is above the cap of {MAX_LIMIT_MINUTES} min")
+    if estimate_minutes > req.limit_minutes:
+        reasons.append(f"estimated {estimate_minutes} min does not fit in the time limit of {req.limit_minutes} min")
+    if req.date != today:
+        reasons.append(f"request date {req.date} is not today ({today}, UTC)")
+    same_date = sorted(n for n in other_requests if n != req.name and n.startswith(req.date + "-"))
+    if same_date:
+        reasons.append(f"another request has the same date: {', '.join(same_date)}")
+    if req.name in ledger_requests:
+        reasons.append(f"request {req.name} is already in the ledger")
+    if today in ledger_dates:
+        reasons.append(f"the ledger already has a row from today ({today})")
+    if ledger_total is None:
+        reasons.append("the ledger cannot be read, so the running total is unknown")
+    else:
+        if ledger_total + estimate_usd >= BUDGET_USD:
+            reasons.append(
+                f"running total {ledger_total} plus the estimate {estimate_usd} would reach {BUDGET_USD} USD"
+            )
+        if ledger_total + worst_usd >= BUDGET_USD:
+            reasons.append(f"running total {ledger_total} plus the worst case {worst_usd} would reach {BUDGET_USD} USD")
+    return Decision(req, estimate_minutes, estimate_usd, worst_usd, ledger_total, tuple(reasons))
+
+
+def check(path: Path, *, today: str, ledger: Path = spend.LEDGER, requests_dir: Path | None = None) -> Decision:
+    """Parse a request file and decide, reading the other requests next to it and the ledger."""
+    path = Path(path)
+    req = parse(path)
+    directory = Path(requests_dir) if requests_dir is not None else path.parent
+    others = tuple(p.stem for p in directory.glob("*.json") if p.name != path.name)
+    try:
+        rows = spend.read(ledger)
+    except spend.LedgerError as err:
+        decision = decide(req, today=today, other_requests=others, ledger_total=None)
+        return Decision(
+            decision.request,
+            decision.estimate_minutes,
+            decision.estimate_usd,
+            decision.worst_usd,
+            None,
+            decision.reasons + (f"ledger error: {err}",),
+        )
+    return decide(
+        req,
+        today=today,
+        other_requests=others,
+        ledger_total=rows[-1].total if rows else Decimal(0),
+        ledger_requests=tuple(r.entry.request for r in rows),
+        ledger_dates=tuple(r.entry.date for r in rows),
+    )
+
+
+def utc_today() -> str:
+    return datetime.datetime.now(datetime.UTC).date().isoformat()
+
+
+def describe(d: Decision) -> str:
+    r = d.request
+    total = "unknown" if d.ledger_total is None else format(d.ledger_total, "f")
+    lines = [
+        f"request {r.name}: {r.kind}, gpu {r.gpu}, {len(r.cells)} cells, {r.repeats} pass(es),"
+        f" limit {r.limit_minutes} min",
+        f"question: {r.question}",
+        f"estimate {d.estimate_minutes} min, {d.estimate_usd} USD; worst case {d.worst_usd} USD;"
+        f" ledger total {total} USD; budget {BUDGET_USD} USD",
+        "decision: go" if d.go else "decision: abort",
+    ]
+    lines += [f"- {reason}" for reason in d.reasons]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("check", help="check one request file against the budget rules")
+    c.add_argument("file", type=Path)
+    c.add_argument("--ledger", type=Path, default=spend.LEDGER)
+    args = ap.parse_args(argv)
+    try:
+        decision = check(args.file, today=utc_today(), ledger=args.ledger)
+    except (RequestError, OSError) as err:
+        print(f"gpu_request: {err}", file=sys.stderr)
+        return 2
+    print(describe(decision))
+    return 0 if decision.go else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

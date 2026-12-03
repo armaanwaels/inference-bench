@@ -513,3 +513,68 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 **Armaan must do**
 
 - Nothing is required.
+
+## Dec 3, 2026: slice 8 (request file and budget check)
+
+**Actions result of the last push**
+
+- Run 46993894177, workflow `test`, on `autopilot` at 0271117 (slice 7): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- Run 46993894181, workflow `loadgen-mock`, on `autopilot` at 0271117: concluded success.
+- No GPU workflow exists yet. Nothing has been spent. `results/SPEND.md` has no rows.
+
+**Slice 8 done**
+
+- `bench/gpu_request.py`: the request file format, its validation, the cost estimate, the worst
+  case, and the decision. The format is in the module docstring.
+- A request is one file `runs/requests/<YYYY-MM-DD>-<name>.json`. The file name is the request
+  name in the ledger. It holds `kind`, `question` (one line), `limit_minutes` (a whole number),
+  and for `repeats` also `selection` (engines, cache, concurrency, each defaulting to everything,
+  the same filter as the `main` entry point of `modal_app.py`) and `repeats` (1 to 10).
+- Only the kinds `smoke` (no GPU) and `repeats` (one L4) exist. Other kinds are refused until
+  slices 22 and 29 add them. Unknown keys, repeated keys, a selection that matches no cell, and
+  `true` in place of a number are refused with the field named.
+- Estimate: `matrix.estimate` of the selected cells times the number of passes, priced at the
+  whole container rate the ledger uses. Smoke has no time model in `matrix.py`, so its estimate
+  is its time limit. Worst case: the full time limit charged the way the ledger charges an
+  unknown outcome.
+- Abort reasons, all listed when several apply: time limit above 60 minutes; estimated time does
+  not fit in the limit; file date is not today (UTC); another request file has the same date; the
+  ledger already has a row for this request or a row from today; the ledger cannot be read (never
+  read as zero); running total plus estimate, or plus worst case, would reach 100 dollars.
+  Reaching exactly 100 aborts, because spend must stay under 100.
+- `python bench/gpu_request.py check FILE [--ledger PATH]` exits 0 on go, 1 on abort with the
+  reasons, 2 on an invalid file. It always uses the real UTC date. The run driver of slice 10
+  will call `check` directly.
+- No request file is committed. A test fails if one appears before slice 12. No other code
+  changed. No dependency was added, `uv.lock` is unchanged.
+- PLAN.md: slice 8 marked done, slice 12 now also removes that guard test, and the extra checks
+  above are listed under "Edits after the Nov 26 revision". No slice added or removed, the end
+  date did not move.
+
+**Tests**
+
+- Test first: `tests/test_gpu_request.py` has 65 test cases. Before the change the file failed at
+  import (no module `gpu_request`). After the change all 65 pass. Every number in the file is a
+  fixture.
+- `uv run --python 3.11 pytest -q` (Python 3.11.18, the version CI uses): 275 passed, 8 skipped
+  (210 old, 65 new; the 8 skipped are the end to end tests that need a Go build).
+- The same suite under Python 3.13.18: 275 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 23 files already
+  formatted.
+- By hand on scratch request files outside the repository: a full-matrix `repeats` request gave
+  "go" with exit 0, and a smoke request with a 61 minute limit gave "abort" with exit 1 and the
+  cap as the reason. The estimate for one pass of the 21 cells matched the 26.3 GPU minutes in
+  PLAN.md, which is an estimate from `matrix.py`, not a measurement.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 9, Scout 2: search both trackers for open issues about batch-dependent output,
+  determinism at temperature 0, seeds, prefix cache output differences, and usage or token
+  accounting in streaming, with reproduction steps for each candidate.
+
+**Armaan must do**
+
+- Nothing is required.

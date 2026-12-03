@@ -259,7 +259,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   an append that never rewrites old rows. A run with an unknown or failed outcome is charged at
   its full time limit. Creates `results/SPEND.md` with a zero total. Test: round trip, total,
   a damaged file is an error and never read as zero, the worst case rule.
-- [ ] **8. Request file and budget check.** `bench/gpu_request.py`: the request format
+- [x] **8. Request file and budget check.** Done Dec 3, 2026. `bench/gpu_request.py`: the request format
   (`runs/requests/<date>-<name>.json`: kind, selection, repeats, time limit, the question it
   answers), validation, the cost estimate from `matrix.estimate` and the listed prices, the worst
   case from the time limit, and the decision: go, or abort with a reason. Aborts when the estimate
@@ -288,6 +288,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   point (image checks on CPU). It proves the build, the secrets, the commit back to `autopilot`
   and the ledger row before any GPU time is bought. The next run reads the result. If the
   workflow cannot reach Modal or cannot push, that goes to LOG.md as a step for Armaan.
+  The test `test_no_request_is_committed_yet` in `tests/test_gpu_request.py` guards against an
+  early request and is removed in this slice.
 
 ### Part C: first repeated run (goal 1)
 
@@ -451,3 +453,11 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   two correctness rows of the planned requests table say which versions they cover, and a
   correctness request that cannot hold two versions under the time cap is split over two days.
   No slice was added or removed, and the end date did not move.
+- **Dec 3, 2026 (slice 8).** The budget check does a little more than slice 8 listed, all of it
+  stricter: a request also aborts when its estimated time does not fit in its own time limit,
+  when the ledger already has a row for it or a row from today, and when the ledger cannot be
+  read. Reaching exactly 100 dollars aborts, because spend must stay under 100. Only the kinds
+  `smoke` and `repeats` exist so far; slices 22 and 29 add `correctness` and `candidate`. For
+  `smoke` there is no time model in `matrix.py`, so its estimate is its time limit. Slice 12 now
+  also removes the guard test that no request file is committed yet. No slice was added or
+  removed, and the end date did not move.
