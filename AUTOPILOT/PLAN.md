@@ -266,7 +266,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   or the worst case plus the ledger total would pass 100 dollars, when the limit is above
   60 minutes, when the date is not today (UTC), and when another request has the same date.
   Test: each abort reason, the boundary at exactly 100, and a request that passes.
-- [ ] **9. Scout 2.** Search both trackers for open issues about batch-dependent output,
+- [x] **9. Scout 2.** Done Dec 4, 2026. Search both trackers for open issues about batch-dependent output,
   determinism at temperature 0, seeds, prefix cache and output differences, and usage or token
   accounting in streaming. For each candidate write reproduction steps.
 - [ ] **10. Run driver.** `bench/gpu_run.py`: the one command the workflow calls. It finds the
@@ -308,9 +308,15 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   matters, empty stream is handled.
 - [ ] **15. Scout 3.** Follow up on candidates: check whether each still reproduces on current
   releases according to the thread, whether someone is assigned, and what a maintainer asked for.
-  Drop stale ones. Mark the two best.
+  Drop stale ones. Mark the two best. Also two checks left by slice 9: whether vLLM `main` has a
+  tuned batch invariant matmul table for sm_89 (`_get_tuned_matmul_arch_family`), and whether
+  SGLang honours a per-request sampling seed only with `--enable-deterministic-inference`
+  (SGLang 48474), read in the source of the current release.
 - [ ] **16. Correctness client: reference pass. Request: repeats r03.** Send every prompt
   alone (batch size 1, one request in flight), record tokens, hashes and the request settings.
+  Also record the logprob of each chosen token as the engine returns it, because in vLLM 40896
+  and 54487 the tokens matched while the logprobs did not (slice 9). Token hashes stay the
+  pass or fail test; the largest logprob gap is reported next to them.
   Define the result file format. Test against the mock: every prompt has a record, and a failed
   request is recorded as a failure, never as a match.
 - [ ] **17. Conditions and comparison. Request: repeats r04.** Run the same prompts at batch sizes
@@ -321,10 +327,14 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 - [ ] **18. Order and background traffic. Request: repeats r05.** Shuffle prompt order with a
   recorded seed and add background requests of other lengths, so the batch around a prompt changes.
   Run the reference pass twice, to tell "differs from run to run even alone" apart from "differs
-  with batching". Test: both cases are told apart on scripted mock faults.
+  with batching". The two reference passes run in two fresh server processes, so a change across
+  restarts shows (vLLM 58899), and the first request of each process is recorded as cold, so a
+  cold request that differs from its warm repeats shows (vLLM 40896). Test: these cases are told
+  apart on scripted mock faults.
 - [ ] **19. Sampling settings.** Two profiles: greedy (temperature 0) and seeded sampling
   (temperature above 0 with a fixed seed). The exact request fields per engine come from the docs
-  read in the scout slices. The profile is part of every record and of the hash input description.
+  read in the scout slices. If slice 15 confirms that SGLang ignores the seed outside its
+  deterministic mode, the seeded profile on SGLang default mode is reported, not failed. The profile is part of every record and of the hash input description.
   Test: the mock honours the seed, same seed matches, different seeds differ.
 - [ ] **20. Engine modes and engine versions.** Server commands and environment for each engine in
   default mode and in deterministic mode (`VLLM_BATCH_INVARIANT=1`;
@@ -461,3 +471,9 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   `smoke` there is no time model in `matrix.py`, so its estimate is its time limit. Slice 12 now
   also removes the guard test that no request file is committed yet. No slice was added or
   removed, and the end date did not move.
+- **Dec 4, 2026 (slice 9).** What the scouting found changes three slices. Slice 16 also records
+  the returned logprob of each chosen token, since upstream reports show tokens matching while
+  logprobs differ. Slice 18 runs its two reference passes in two fresh server processes and marks
+  the first request of each as cold (vLLM 58899 and 40896). Slice 19 handles SGLang seeds per
+  slice 15's check. Slice 15 gets two checks to make. No slice was added or removed, and the end
+  date did not move.

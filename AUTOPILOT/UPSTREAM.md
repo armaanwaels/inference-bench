@@ -7,17 +7,31 @@ chooses the issue, writes the patch and submits it himself.
 **Dec 17, 2026 rule:** from that date, if this file has no issue with a reproduction, the top of
 `LOG.md` says so.
 
-## Status on Nov 27, 2026
+## Status on Dec 4, 2026
 
-Slice 2 (Scout 1) read both contribution guides, the two lead issues, and the pinned engine
-releases. Result:
+Slice 9 (Scout 2) searched both trackers and read every lead left by slice 2. Result:
 
-- One candidate, vLLM 27433 (the "model coverage" part). Its steps are exact commands, taken from
-  upstream's own test suite. Nobody has run them for this project yet. It is a validation run, not
-  a reproduction of a defect.
-- No candidate yet that reproduces a defect. Finding one is the job of slice 9 (Scout 2). The
-  leads for it are listed below.
-- The SGLang lead, issue 10278, is closed. SGLang has no candidate yet.
+- **Three candidates with a reproduction** (exact commands, nobody has run them for this project
+  yet), in this order:
+  1. vLLM 40896: the first request on a fresh server differs from identical repeats when prefix
+     caching is on. A defect, open, no assignee, no linked pull request, and a maintainer invited
+     a pull request. This repository already runs vLLM with the cache on and off.
+  2. vLLM 58899: greedy output changes between restarts, also in batch invariant mode, because
+     an Inductor kernel picks its config by timing. Reported on an sm_89 card like the L4. A fix
+     (pull request 60074) is open and waiting for review, so the useful contribution is an
+     independent check on an L4, not a patch.
+  3. vLLM 27433 (the "model coverage" part, from slice 2). A validation run, not a defect.
+- **One lead with no reproduction yet**: vLLM 71487 and RFC 67275, the speed cost of batch
+  invariant mode for `Qwen/Qwen2.5-7B-Instruct`, the model this repository benchmarks. It needs
+  the engine modes of PLAN.md slice 20 before this repository can measure it.
+- **SGLang still has no candidate.** The searches found SGLang issues on determinism, but each
+  is about a hybrid or mixture-of-experts model, speculative decoding, or hardware other than
+  NVIDIA, or already has a pull request. One SGLang issue (48474) matters for the design of the
+  correctness suite and is recorded under "Design facts".
+- Slice 15 (Scout 3) checks these again, drops stale ones and marks the two best.
+
+Earlier status, Nov 27, 2026 (slice 2): one candidate (vLLM 27433), no reproduction of a defect,
+no SGLang candidate.
 
 A reproduction that needs a GPU can be run by the GPU workflow (see "GPU runs" in `PLAN.md`),
 under the same budget and one request per day rules. The result file path is then recorded with
@@ -77,14 +91,24 @@ Source: https://docs.sglang.io/docs/developer_guide/contribution_guide
   page.)
 - **Title.** `[Type] scope: title`, checked by CI. Types: `Feat`, `Fix`, `Refactor`, `Perf`,
   `Doc`, `Test`, `CI`, `Chore`, `Misc`.
-- **Review.** Approval from the Merge Oncall and the code owner, as described in
-  `.github/MAINTAINER.md` (not read yet).
+- **Review.** Read on Dec 4, 2026 in `.github/MAINTAINER.md`
+  (https://github.com/sgl-project/sglang/blob/main/.github/MAINTAINER.md): a bot assigns each pull
+  request to a Merge Oncall. Each changed file protected by `.github/CODEOWNERS` needs one code
+  owner approval, unless a Merge Oncall bypasses. The oncalls are listed by area. Those that
+  matter here: Scheduler (`python/sglang/srt/managers`, `python/sglang/srt/model_executor`),
+  KV Cache (`python/sglang/srt/mem_cache`), and Router, API (`python/sglang/srt/entrypoints`).
 - **CI.** Only trusted contributors can start CI. A new contributor needs someone with permission
-  to do it.
-- **AI use and sign-off.** The page read has no section on AI-written changes and does not
-  mention a sign-off line. That is what the page says today, not proof that no rule exists
-  elsewhere in the repository. The repository has an `.agents/skills` folder, not read yet.
-  Slice 9 checks `.github/MAINTAINER.md` and the pull request template.
+  to do it. MAINTAINER.md adds: a maintainer comments `/tag-and-rerun-ci`, and for an author
+  without that permission a maintainer must approve each new push with `/approve-ci`. While
+  issue 21065 is open ("CI Maintenance Mode") only pull requests that fix CI are merged.
+- **Pull request template** (read Dec 4, 2026,
+  https://github.com/sgl-project/sglang/blob/main/.github/pull_request_template.md): sections
+  Motivation, Modifications, Accuracy Tests (when model output can change) and Speed Tests and
+  Profiling (when speed can change), then a checklist: pre-commit formatting, unit tests, docs,
+  accuracy and speed results, code style.
+- **AI use and sign-off.** Neither the contribution guide, MAINTAINER.md nor the pull request
+  template mentions AI-written changes or a sign-off line. That is what these three pages say,
+  not proof that no rule exists elsewhere. The `.agents/skills` folder was not read.
 
 ## Engine versions and their deterministic modes
 
@@ -163,6 +187,8 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   "Model coverage ... Help needed for validations of more models. 1. Test a model using the script
   in https://github.com/vllm-project/vllm/tree/main/tests/v1/determinism 2. Submit a PR updating
   the document".
+  Seen again on Dec 4, 2026 in the issue list only (not reopened): still open, 110 comments, last
+  updated Dec 3, 2026.
 - Why it fits: the maintainers ask for exactly the kind of run this project is set up to make: one
   model, one GPU, same request alone and inside a batch, outputs compared. The correctness suite
   (PLAN.md Part D) makes the same comparison over HTTP. The L4 (capability 8.9) is the cheap end
@@ -211,8 +237,9 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   output: the pytest summary line. A validation counts when every test passes. In 0.20.2 the test
   file reads these settings from the environment, which matter on a 24 GB card:
   `VLLM_NEEDLE_BATCH_SIZE` (default 128), `VLLM_GPU_MEMORY_UTILIZATION` (default 0.5),
-  `VLLM_MAX_MODEL_LEN` (default 5120). The test file on `main` was not read today, so the names
-  on `main` are to be confirmed in slice 9.
+  `VLLM_MAX_MODEL_LEN` (default 5120). Confirmed on Dec 4, 2026 in the file on `main`: the same
+  three names with the same defaults, plus `VLLM_TEST_SEED` (12345), `VLLM_NEEDLE_TRIALS` (5),
+  `VLLM_MIN_PROMPT` and `VLLM_MAX_PROMPT` (1024 and 2048 in the needle test).
 - Reproduction run by: nobody yet. The GPU workflow cannot run these steps as written, because it
   runs this repository's Modal entry points and not upstream's pytest suite. Slice 21 decides
   whether to add an entry point for it or to leave the run to Armaan.
@@ -228,39 +255,303 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   the list can go stale and that a failing validation is as useful to the maintainers as a
   passing one. The middle of the thread has not been read.
 
-## Leads for slice 9 (Scout 2), not yet read
+### vLLM #40896: [Bug]: vLLM v1 with prefix caching: first request differs from subsequent identical requests at temperature=0
 
-Seen by title only on Nov 27, 2026, in the vLLM list of open issues with the label
-`batch-invariance` (60 open, 8 closed; only the newest 25 were shown) or mentioned in the 27433
-thread. None of them has been opened. They are listed because the title suggests the problem
-could show on one L4 with a small dense model. Each needs its status, its model and its GPU
-checked before it can become a candidate.
+- Link: https://github.com/vllm-project/vllm/issues/40896
+- Status as seen, and the date seen: open on Dec 4, 2026. Opened Apr 25, 2026 against vLLM
+  0.19.0 on an H100. Labels `batch-invariance` and `bug`. No assignee. No linked branch or pull
+  request. 12 entries in the thread, the last one on Dec 4, 2026.
+- What the issue says: on a fresh server with prefix caching on (the default), the first
+  `/v1/completions` request at temperature 0 can return output A, and identical repeats return a
+  stable output B. With `--no-enable-prefix-caching` every run matches. Restarting the server
+  brings A back for the first request.
+- Notes from the thread (facts as posted, not checked here):
+  - May 8, 2026, maintainer yewentao256: "we haven't fully supported deternism with prefix caching
+    currently, feel free to explore more and have a pr towards this", pointing to 27433.
+  - Aug 17, 2026, brianosaurus: on a recent `main` commit with `Qwen/Qwen3-0.6B`, greedy token ids
+    matched cold and warm on an H100 and on an RTX 4090 (sm_89, like the L4), but logprobs did
+    not, in default mode. With `VLLM_BATCH_INVARIANT=1` cold and warm were bit exact on both
+    cards. The same post reports the same pattern on SGLang 0.5.9 on the RTX 4090, bit exact with
+    `--enable-deterministic-inference`. Method: flush the cache, two cold runs (must match each
+    other), then a warm run, cache reuse confirmed by the counter `vllm:prefix_cache_hits_total`.
+  - Dec 4, 2026, GarvitAggarwal178: on an sm_86 laptop card, traces the cold and warm difference
+    to two places: the unquantized linear layer (fixed in that test by routing it through the
+    batch invariant matmul) and FlashAttention 2 split selection (fixed in that test by
+    `max_num_splits=1`). Says these were diagnostic changes, not a proposed fix.
+  - Related: vLLM 54487 (see below) is the same mechanism and two commenters there proposed to
+    close it as a duplicate of 40896.
+- Why it fits: this repository already runs vLLM with prefix caching on and off (21 cells). The
+  correctness suite (PLAN.md Part D) sends the same prompt repeatedly and compares outputs, which
+  is this issue's own test. The thread shows that token ids often match while logprobs do not,
+  so the suite has to compare logprobs as well as token hashes to see it (PLAN.md slice 16 was
+  edited for this on Dec 4, 2026).
+- Reproduction steps (need one GPU; an L4 is enough for `Qwen/Qwen3-0.6B`; written Dec 4, 2026,
+  not run). Save the script below as `cold_warm.py`. It uses only the Python standard library.
+  It was checked on CPU against this repository's mock server (`bench/mock_server.py`), which only
+  shows that it runs; the mock has no cache and no metrics.
 
-- vLLM 27433, the unchecked item "Prefix caching support". This repository already runs vLLM with
-  prefix caching on and off, so "is the output the same with the cache on, in batch invariant
-  mode" is a question the correctness suite can ask directly. What exactly is missing upstream is
-  not stated in the part of the thread read today.
-- vLLM 59086: "VLLM_BATCH_INVARIANT=1 is not batch-invariant for AWQ models on sm8x in the default
-  mode". The L4 is an 8.x card. The thread says pull request 60479 addresses it. Status not
-  checked. https://github.com/vllm-project/vllm/issues/59086
-- vLLM 58899: "Greedy output changes between restarts, also with VLLM_BATCH_INVARIANT=1: the
-  q/k-norm + RoPE combo kernel picks its reduction config by timing". Opened Sep 27, 2026.
-  https://github.com/vllm-project/vllm/issues/58899
-- vLLM 58973: "V2 speculative prefill can change Qwen3-4B's first greedy token through RMSNorm
-  autotune configuration". Opened Sep 28, 2026. A 4B model fits on an L4.
-  https://github.com/vllm-project/vllm/issues/58973
-- vLLM 67275: "[RFC][Performance] Generic batch-size-aware matmul configs for untuned
-  batch-invariant shapes". Opened Nov 12, 2026. Might want throughput numbers from more GPU
-  types. https://github.com/vllm-project/vllm/issues/67275
-- vLLM 67696: "[RFC]: CPU Backend support for VLLM_BATCH_INVARIANT=1". Opened Nov 14, 2026. The
-  author already has a prototype. https://github.com/vllm-project/vllm/issues/67696
-- SGLang 50045: "SGLang 1.0 Release Tracker". Seen only as a search result snippet. The snippet
-  describes release work on malformed requests to the OpenAI-compatible routes getting a 4xx
-  answer, with a fuzz test in pull request 50753. Not opened.
-  https://github.com/sgl-project/sglang/issues/50045
-- SGLang has no open tracking issue for deterministic inference (see "Dropped"). Slice 9 has to
-  search the SGLang tracker by words (determinism, temperature 0, seed, radix cache, usage in
-  streaming), not by label.
+  ```python
+  """Send each prompt N times in a row to one server and compare every run with the first.
+
+  Usage: python cold_warm.py BASE_URL MODEL [N]
+  Start the server fresh before each use, so run 1 of the first prompt meets an empty cache.
+  """
+
+  import json
+  import sys
+  import urllib.error
+  import urllib.request
+
+  BASE, MODEL = sys.argv[1], sys.argv[2]
+  N = int(sys.argv[3]) if len(sys.argv) > 3 else 5
+  PROMPTS = [
+      "deterministic inference prompt " * 128,  # the prompt of vLLM issue 54487
+      "Explain what a hash table is in two sentences.",  # one of the prompts of vLLM issue 58899
+  ]
+
+
+  def complete(prompt):
+      body = {"model": MODEL, "prompt": prompt, "temperature": 0, "max_tokens": 32, "logprobs": 1}
+      req = urllib.request.Request(
+          BASE + "/v1/completions", json.dumps(body).encode(), {"Content-Type": "application/json"}
+      )
+      with urllib.request.urlopen(req, timeout=600) as resp:
+          lp = json.load(resp)["choices"][0]["logprobs"]
+      return lp["tokens"], lp["token_logprobs"]
+
+
+  def cache_hits():
+      try:
+          with urllib.request.urlopen(BASE + "/metrics", timeout=60) as resp:
+              text = resp.read().decode()
+      except urllib.error.HTTPError:
+          return None
+      lines = [x for x in text.splitlines() if x.startswith("vllm:prefix_cache_hits_total")]
+      return sum(float(x.split()[-1]) for x in lines) if lines else None
+
+
+  for p, prompt in enumerate(PROMPTS):
+      runs = []
+      for i in range(N):
+          before = cache_hits()
+          tokens, logprobs = complete(prompt)
+          after = cache_hits()
+          hit = None if before is None or after is None else after - before
+          runs.append((tokens, logprobs))
+          same = tokens == runs[0][0]
+          gap = max(abs(a - b) for a, b in zip(logprobs, runs[0][1])) if same else None
+          msg = f"prompt {p} run {i + 1}: cache hits {hit}, tokens same as run 1: {same}"
+          print(f"{msg}, max logprob gap vs run 1: {gap!r}")
+      distinct = len({tuple(t) for t, _ in runs})
+      print(f"prompt {p}: {distinct} distinct token sequences in {N} runs")
+  ```
+
+  Then, with a fresh server for each of the three arms (stop the server with Ctrl+C after each
+  script run):
+
+  ```
+  pip install vllm==0.34.0
+  vllm serve Qwen/Qwen3-0.6B --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85
+  python cold_warm.py http://127.0.0.1:8000 Qwen/Qwen3-0.6B 5 > cold_warm-default.txt
+
+  vllm serve Qwen/Qwen3-0.6B --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85 --no-enable-prefix-caching
+  python cold_warm.py http://127.0.0.1:8000 Qwen/Qwen3-0.6B 5 > cold_warm-nocache.txt
+
+  VLLM_BATCH_INVARIANT=1 vllm serve Qwen/Qwen3-0.6B --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85
+  python cold_warm.py http://127.0.0.1:8000 Qwen/Qwen3-0.6B 5 > cold_warm-batch-invariant.txt
+  ```
+
+  0.34.0 is the newest vLLM release seen on PyPI on Nov 27, 2026; use a newer one if there is
+  one, and record it. Expected files: the three `cold_warm-*.txt`. What the issue predicts, if it
+  shows on an L4: in `cold_warm-default.txt` run 1 of prompt 0 differs from runs 2 to 5 (other
+  tokens, or the same tokens with a logprob gap above 0), and runs 2 to 5 show cache hits; in the
+  other two files every gap is 0.0. A run where all three files show 0.0 is also a result worth
+  reporting: it says the mechanism did not cross a visible boundary on this card and prompt. For
+  `Qwen/Qwen2.5-7B-Instruct`, this repository's model, the same commands work with that model
+  name.
+- Reproduction run by: nobody yet. Slice 21 decides whether the GPU workflow runs it through this
+  repository's correctness suite, or it stays a command list for Armaan.
+- What a fix or contribution would need: the maintainer comment says default mode does not
+  promise this. Two contributions a first-time contributor could defend:
+  1. A test, not a fix: `tests/v1/determinism/test_batch_invariance.py` on `main` (read Dec 4,
+     2026) has no test that names a cold or warm cache or compares a first request with a
+     repeat; four of its `LLM(...)` setups turn prefix caching off explicitly. A test that runs
+     one prompt cold, then warm, in batch invariant mode, and asserts identical logprobs would
+     cover the unchecked "Prefix caching support" item of 27433. The other files in that folder
+     (for example `test_online_batch_invariance.py`) were not read, so a duplicate check comes
+     first.
+  2. Docs: pull request 65962 ("[Docs] Clarify prefix-caching determinism expectations", linked
+     from 54487) is open, so a docs change here would duplicate it. Not recommended.
+  Either way: `Signed-off-by:`, the exact pytest summary line, and a note on AI help, as in
+  "What the two projects ask of a contributor".
+
+### vLLM #58899: [Bug]: Greedy output changes between restarts, also with VLLM_BATCH_INVARIANT=1: the q/k-norm + RoPE combo kernel picks its reduction config by timing
+
+- Link: https://github.com/vllm-project/vllm/issues/58899
+- Status as seen, and the date seen: open on Dec 4, 2026. Opened Sep 27, 2026 against vLLM 0.30.0.
+  Label `batch-invariance`. No assignee. The fix, pull request 60074 ("[Bugfix][Compile] Pin
+  Inductor kernel configs under VLLM_BATCH_INVARIANT",
+  https://github.com/vllm-project/vllm/pull/60074), is open: opened Oct 5, 2026, reviews
+  requested from eight code owners, none given on the page read Dec 4, 2026. It had the label
+  `needs-rebase` on Oct 7 and Oct 15; whether it still has it was not clear from the page.
+- What the issue says: Qwen3's fused q/k RMSNorm plus RoPE kernel has two Inductor configs that
+  add up in a different order, and Inductor picks one by timing at first launch. So two fresh
+  processes can give different greedy tokens for the same prompt, also in batch invariant mode,
+  where the kernel is tuned in many places. The issue includes a script that pins the pick
+  ("first" or "last") so the difference shows on any GPU without relying on timing.
+- Why it fits: the issue was reported on an sm_89 card (RTX 6000 Ada), the same compute
+  capability as the L4, and the pull request was tested on another sm_89 card (RTX 4000 Ada) with
+  `Qwen/Qwen3-0.6B`. PLAN.md slice 18 already runs the reference pass twice; a run in two fresh
+  server processes is the same comparison across restarts. The useful contribution while the
+  pull request waits is an independent before and after check on an L4, posted on the pull
+  request, which Armaan would write himself.
+- Reproduction steps (need one GPU; written Dec 4, 2026 from the issue's own script, with the
+  model changed to `Qwen/Qwen3-0.6B` so it fits on an L4; not run). Save as `restart_pick.py`:
+
+  ```python
+  """vLLM issue 58899: pin Inductor's autotune pick, generate greedily, save the token ids.
+
+  Usage: python restart_pick.py first|last OUT.json
+  """
+
+  import json
+  import os
+  import sys
+
+  os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"  # engine in this process, so the patch applies
+
+  from torch._inductor.runtime import triton_heuristics as th
+
+  PICK = sys.argv[1]
+
+
+  def fixed_timings(self, *args, **kwargs):
+      n = len(self.launchers)
+      return {l: float(n - i if PICK == "last" else i) for i, l in enumerate(self.launchers)}
+
+
+  th.CachingAutotuner.benchmark_all_configs = fixed_timings
+
+  from vllm import LLM, SamplingParams
+
+  llm = LLM("Qwen/Qwen3-0.6B", seed=0, max_model_len=2048, gpu_memory_utilization=0.6)
+  prompts = [
+      "The capital of France is",
+      "Write a haiku about autumn leaves.",
+      "Explain what a hash table is in two sentences.",
+      "List three prime numbers greater than 100.",
+      "Translate 'good morning' into Spanish and German.",
+      "What is the derivative of x^3 + 2x?",
+      "Describe the water cycle briefly.",
+      "Give one tip for writing clean Python code.",
+  ]
+  sp = SamplingParams(temperature=0.0, max_tokens=64, logprobs=5)
+  out = {p: list(llm.generate([p], sp)[0].outputs[0].token_ids) for p in prompts}
+  json.dump(out, open(sys.argv[2], "w"), indent=1)
+  ```
+
+  Then, each line a fresh process:
+
+  ```
+  pip install vllm==0.34.0
+  VLLM_BATCH_INVARIANT=1 python restart_pick.py first pick-bi-first.json
+  VLLM_BATCH_INVARIANT=1 python restart_pick.py last pick-bi-last.json
+  python restart_pick.py first pick-default-first.json
+  python restart_pick.py last pick-default-last.json
+  python -c "import json,sys; a,b=(json.load(open(f)) for f in sys.argv[1:]); print(sum(a[k]!=b[k] for k in a), 'of', len(a), 'prompts differ')" pick-bi-first.json pick-bi-last.json
+  python -c "import json,sys; a,b=(json.load(open(f)) for f in sys.argv[1:]); print(sum(a[k]!=b[k] for k in a), 'of', len(a), 'prompts differ')" pick-default-first.json pick-default-last.json
+  ```
+
+  Expected files: the four `pick-*.json` and the two printed lines. The issue predicts that some
+  prompts differ between "first" and "last" on a release without pull request 60074. To check the
+  pull request itself, the same commands are run again on a build of its branch. The patch
+  replaces a function inside `torch._inductor`, so it may need adjusting for the torch version
+  that the chosen vLLM release installs; if `benchmark_all_configs` does not exist there, the run
+  stops with an `AttributeError` and that is the first thing to record.
+- Reproduction run by: nobody yet. This one cannot run through this repository's HTTP correctness
+  suite as is, because it patches the engine process. Slice 21 decides between an entry point for
+  it and a command list for Armaan.
+- What a fix or contribution would need: no new patch, since 60074 exists. A comment with the L4
+  results before and after the pull request, written by Armaan. A second route to the same
+  symptom (a race while loading compile caches) was reported on Oct 27, 2026 in the thread and
+  is addressed by a separate open pull request, 64066.
+
+### vLLM #71487 and RFC #67275: speed of batch invariant mode on Ampere and Ada cards (lead, no reproduction yet)
+
+- Links: https://github.com/vllm-project/vllm/issues/71487 and
+  https://github.com/vllm-project/vllm/issues/67275
+- Status as seen, and the date seen: 71487 open on Dec 4, 2026, opened Dec 3, 2026, label
+  `batch-invariance`, no assignee, no pull request. A first-time contributor said on Dec 4 that
+  they will take the A100 work. 67275 not reopened today; seen in the label list as open, last
+  updated Nov 13, 2026.
+- What the issue says: on an A100 (sm_80) the batch invariant matmul has no tuned config table,
+  so every linear layer uses one default Triton config, and decode with
+  `Qwen/Qwen2.5-7B-Instruct` is much slower with the mode on than off. The author proposes a
+  generic config for shapes with no table entry and asks that any change shows no regression at
+  any batch size, including prefill.
+- Why it fits: `Qwen/Qwen2.5-7B-Instruct` on one L4 is exactly what this repository benchmarks,
+  and the gate (PLAN.md Part F) compares throughput between two run sets. Batch invariant mode on
+  versus off on the L4 is the same comparison. Whether the L4 (sm_89) has a tuned table on
+  `main` was not checked; slice 15 reads `_get_tuned_matmul_arch_family` to find out. If it has
+  none, L4 numbers are new data for 67275.
+- Reproduction steps: none yet. It needs the engine modes of PLAN.md slice 20 (vLLM with
+  `VLLM_BATCH_INVARIANT=1` as a mode). After slice 20 it is one performance pass per mode through
+  the GPU workflow, with this repository's load generator.
+- What a contribution would need: measured numbers with the method stated, posted by Armaan to
+  67275 or 71487. Not a code change.
+
+## Design facts found while scouting
+
+These are not candidates. They change how this repository's correctness suite should be built.
+
+- **Compare logprobs, not only token hashes** (vLLM 40896, 54487). In several reports the greedy
+  token ids were the same and only the logprobs moved. A suite that hashes tokens only would call
+  those runs equal. PLAN.md slice 16 now records the returned logprobs too.
+- **A cold first request is its own condition** (vLLM 40896, 54487). With prefix caching on, the
+  first request on a fresh server takes a different path from its repeats (the last cached block
+  is recomputed with a shorter query, as explained in 54487). The reference pass of the suite is
+  that cold request when the server is fresh. PLAN.md slice 18 now names it.
+- **Restarts are their own condition** (vLLM 58899). Output can change between two fresh
+  processes with nothing else changed. Slice 18 already runs the reference pass twice; it should
+  do so in two server processes, not one.
+- **SGLang seeded sampling may need the deterministic flag** (SGLang 48474,
+  https://github.com/sgl-project/sglang/issues/48474, open on Dec 4, 2026, opened Nov 4, 2026, no
+  comments, no assignee). The issue says the per-request `sampling_seed` is honoured only with
+  `--enable-deterministic-inference`. Not checked in SGLang's source; slice 15 checks it against
+  the current release before slice 19 defines the seeded sampling profile. If it holds, seeded
+  sampling on SGLang default mode is expected to differ from run to run and is reported, not
+  counted as a defect. The issue asks for a separate option; it is a feature request from another
+  project's maintainer and is not a candidate for Armaan.
+
+## Searches made on Dec 4, 2026
+
+All on the public GitHub issue pages, open issues, sorted by last update, first page only (25
+results).
+
+- vLLM, label `batch-invariance`: 66 open, 9 closed. Read: 40896, 58899, 59086, 54487, 71701,
+  71487, and pull request 60074.
+- vLLM, words `include_usage stream usage`: 10 open. None is about usage or token counts on the
+  plain completions route with a dense model; they concern speculative decoding metrics, a Rust
+  frontend, chat tool calls and one model family. No candidate.
+- SGLang, word `deterministic`: 124 open. SGLang, words `"enable-deterministic-inference"`:
+  31 open. Read: 48474, 47213.
+- SGLang, words `"radix cache" temperature`: 49 open. Titles only; all are about other hardware,
+  hybrid or mixture-of-experts models, or cache tiers this repository does not use.
+- SGLang, words `usage stream include_usage`: 6 open. No candidate.
+- Also read: SGLang `.github/MAINTAINER.md` and the pull request template (see "What the two
+  projects ask of a contributor"), and the file list of `tests/v1/determinism` and the file
+  `test_batch_invariance.py` on vLLM `main`.
+
+## Leads left from slice 2, resolved on Dec 4, 2026
+
+- vLLM 27433, "Prefix caching support": now covered by the 40896 candidate above.
+- vLLM 59086 (AWQ on sm8x): closed when seen on Dec 4, 2026. Moved to "Dropped".
+- vLLM 58899: now a candidate above.
+- vLLM 67275: folded into the 71487 lead above.
+- vLLM 58973 (speculative prefill and RMSNorm autotune): not opened. Dropped by title, see below.
+- vLLM 67696 (CPU backend for batch invariance): not opened. Dropped by title, see below.
+- SGLang 50045 (SGLang 1.0 release tracker): not opened today. It is a release tracker, not a
+  defect; slice 15 looks at it once for any item about the OpenAI routes.
 
 ## Dropped
 
@@ -276,3 +567,29 @@ checked before it can become a candidate.
   issue with the label `deterministic`, opened Sep 9, 2026, with a linked pull request (49668).
   Dropped by title: it is a refactor of mixture-of-experts code that already has a pull request,
   and this repository tests one dense model.
+- **vLLM 59086: VLLM_BATCH_INVARIANT=1 is not batch-invariant for AWQ models on sm8x in the
+  default mode.** https://github.com/vllm-project/vllm/issues/59086 Seen Dec 4, 2026: closed.
+- **vLLM 54487: prefix-caching hash configuration changes deterministic repeated output.**
+  https://github.com/vllm-project/vllm/issues/54487 Seen Dec 4, 2026: open, labels
+  `batch-invariance` and `bug`, linked docs pull request 65962. Two commenters showed the hash
+  setting is not the cause and proposed closing it as a duplicate of 40896. Kept as background for
+  the 40896 candidate, not as a separate candidate.
+- **vLLM 71701: top-p sampling is still batch-dependent under VLLM_BATCH_INVARIANT=1 after
+  #66792.** https://github.com/vllm-project/vllm/issues/71701 Seen Dec 4, 2026: open, opened
+  Dec 3, 2026 on a B200, fix already up as pull request 71823 the next day. Nothing left to help
+  with. Background for PLAN.md slice 19: in that report seeded requests take a different sampling
+  kernel from greedy ones in vLLM, so the seeded profile tests a different code path.
+- **vLLM 58973 (speculative prefill and RMSNorm autotune) and vLLM 67696 (CPU backend for batch
+  invariance).** Dropped by title on Dec 4, 2026: this repository uses neither speculative
+  decoding nor a CPU engine.
+- **SGLang 47213 (Qwen3.5 prefix-cache reuse changes logprobs in deterministic mode), 46259
+  (FlashInfer prefill not split invariant on a Qwen3.5 hybrid model), 50138 (Mamba-1 logprobs
+  alone versus in a batch).** Seen Dec 4, 2026 (47213 read, the others by title). All three are
+  about hybrid or state-space models, which this repository does not run; 47213 also already has
+  pull request 47580.
+- **SGLang 43956 (Qwen3.8-27B scores depend on batch shape).** Seen by title Dec 4, 2026. A 27B
+  model in bf16 does not fit on one 24 GB L4, and it has pull request 44094.
+- **SGLang 39597 (greedy decoding not reproducible across restarts with FlashInfer autotune).**
+  Seen by title Dec 4, 2026. About speculative decoding (DFLASH). Worth a second look in slice 15
+  only if the restart check of PLAN.md slice 18 shows SGLang output changing between restarts
+  without speculative decoding.

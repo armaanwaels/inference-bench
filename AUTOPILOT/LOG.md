@@ -578,3 +578,69 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 **Armaan must do**
 
 - Nothing is required.
+
+## Dec 4, 2026: slice 9 (Scout 2)
+
+**Actions result of the last push**
+
+- Run 47226608505, workflow `test`, on `autopilot` at c749b28 (slice 8): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- Run 47226608364, workflow `loadgen-mock`, on `autopilot` at c749b28: concluded success.
+- No GPU workflow exists yet. Nothing has been spent. `results/SPEND.md` has no rows.
+
+**Slice 9 done**
+
+- Read only. Searched the public vLLM and SGLang issue trackers (label `batch-invariance`, and
+  words for determinism, radix cache, seeds and streaming usage), read 8 issues and 1 pull
+  request in full, and read SGLang's `MAINTAINER.md`, its pull request template, and vLLM's
+  `tests/v1/determinism` on `main`. Nothing was commented, reacted to, opened, forked or starred.
+- `UPSTREAM.md`: two new candidates with exact reproduction steps, both on vLLM:
+  - 40896: the first request on a fresh server differs from identical repeats when prefix caching
+    is on. Open, no assignee, no pull request, and a maintainer invited one. Steps: a standard
+    library script (`cold_warm.py`, in the file) run against three fresh servers (default, cache
+    off, batch invariant mode) with `Qwen/Qwen3-0.6B`.
+  - 58899: greedy output changes between restarts, also in batch invariant mode. Reported on an
+    sm_89 card like the L4. A fix (pull request 60074) is open and waiting for review, so the
+    contribution would be an L4 check before and after it. Steps: the issue's own script, with a
+    smaller model, run in four fresh processes.
+  - Plus one lead with no steps yet: 71487 and RFC 67275, the speed cost of batch invariant mode
+    for `Qwen/Qwen2.5-7B-Instruct`. It needs the engine modes of slice 20.
+  - SGLang still has no candidate. Every determinism issue found is about a model type or
+    hardware this repository does not run, or already has a pull request. The reasons are listed
+    under "Dropped".
+- `UPSTREAM.md` also has a new section "Design facts found while scouting", the searches made,
+  and the leads from slice 2 each marked resolved.
+- The `cold_warm.py` script in `UPSTREAM.md` was run on CPU against this repository's mock server
+  and exits cleanly. That shows only that it runs; the mock has no cache. The 58899 script was
+  only checked to compile. Neither was run against vLLM. No number in `UPSTREAM.md` comes from
+  this repository; the numbers there are quoted from the upstream threads and marked as such.
+- PLAN.md: slice 9 marked done. Slices 15, 16, 18 and 19 edited from what the scouting found
+  (record logprobs as well as token hashes; run the two reference passes in two fresh server
+  processes and mark cold requests; check SGLang's seed handling before defining the seeded
+  profile). Logged under "Edits after the Nov 26 revision". No slice added or removed, and the
+  end date did not move.
+- Dec 17 rule, checked early: `UPSTREAM.md` now has three issues with reproduction steps (27433,
+  40896, 58899). None has been run yet.
+
+**Tests**
+
+- No code changed in this slice, so no new test. The first full-suite run caught one problem:
+  ruff 0.16 also formats Python code blocks inside Markdown, and the new script in `UPSTREAM.md`
+  was not in its format. Fixed by splitting one `print` call, then the script was run against the
+  mock again.
+- `uv run --python 3.11 pytest -q` (Python 3.11.18, the version CI uses): 275 passed, 8 skipped.
+- The same suite under Python 3.13.18: 275 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 23 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 10: the run driver `bench/gpu_run.py`, tested with a fake runner in place of Modal.
+
+**Armaan must do**
+
+- Nothing is required.
+- Optional, when convenient: look at the 40896 candidate in `UPSTREAM.md`. If it is the issue you
+  would like to work on, nothing changes in the plan; slice 15 compares it with the others.
