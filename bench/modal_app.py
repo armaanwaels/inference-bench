@@ -12,7 +12,18 @@ import modal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from matrix import DTYPE, GPU, MAX_TOKENS, MODEL, WARMUP, Cell, estimate, matrix  # noqa: E402
+from matrix import (  # noqa: E402
+    DTYPE,
+    FUNCTION_TIMEOUT_S,
+    GPU,
+    MAX_TOKENS,
+    MODEL,
+    SMOKE_TIMEOUT_S,
+    WARMUP,
+    Cell,
+    estimate,
+    matrix,
+)
 
 MAX_MODEL_LEN = 4096
 GPU_MEMORY_FRACTION = 0.90
@@ -56,7 +67,7 @@ cpu_image = (
 app = modal.App("inference-bench")
 
 
-@app.function(image=cpu_image, volumes={"/vol": vol}, timeout=60 * 60, cpu=4)
+@app.function(image=cpu_image, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4)
 def download() -> None:
     """Pull the weights onto the volume from a CPU container, so no GPU time is spent downloading."""
     from huggingface_hub import snapshot_download
@@ -263,27 +274,27 @@ def _run_cells(engine: str, prefix_caching: bool, cells: list[dict], commit: str
     return summaries
 
 
-@app.function(image=vllm_image, gpu=GPU, volumes={"/vol": vol}, timeout=60 * 60, cpu=4, memory=32 * 1024)
+@app.function(image=vllm_image, gpu=GPU, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4, memory=32 * 1024)
 def run_vllm(cells: list[dict], prefix_caching: bool, commit: str) -> list[dict]:
     return _run_cells("vllm", prefix_caching, cells, commit)
 
 
-@app.function(image=sglang_image, gpu=GPU, volumes={"/vol": vol}, timeout=60 * 60, cpu=4, memory=32 * 1024)
+@app.function(image=sglang_image, gpu=GPU, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4, memory=32 * 1024)
 def run_sglang(cells: list[dict], prefix_caching: bool, commit: str) -> list[dict]:
     return _run_cells("sglang", prefix_caching, cells, commit)
 
 
-@app.function(image=cpu_image, timeout=600)
+@app.function(image=cpu_image, timeout=SMOKE_TIMEOUT_S)
 def smoke_cpu() -> dict:
     return _image_check("cpu")
 
 
-@app.function(image=vllm_image, timeout=600)
+@app.function(image=vllm_image, timeout=SMOKE_TIMEOUT_S)
 def smoke_vllm() -> dict:
     return _image_check("vllm")
 
 
-@app.function(image=sglang_image, timeout=600)
+@app.function(image=sglang_image, timeout=SMOKE_TIMEOUT_S)
 def smoke_sglang() -> dict:
     return _image_check("sglang")
 

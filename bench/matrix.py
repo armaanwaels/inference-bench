@@ -27,6 +27,12 @@ ENGINE_START_SECONDS = 180
 
 REQUESTS_BY_CONCURRENCY = {1: 8, 8: 32, 32: 64}
 
+# Hard time limits. A GPU run request may ask for at most MAX_RUN_MINUTES (bench/gpu_request.py),
+# and no Modal function may run longer than that either. The smoke functions only check images.
+MAX_RUN_MINUTES = 60
+FUNCTION_TIMEOUT_S = MAX_RUN_MINUTES * 60
+SMOKE_TIMEOUT_S = 600
+
 
 @dataclass(frozen=True)
 class Cell:

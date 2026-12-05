@@ -1,0 +1,264 @@
+"""The GPU run driver: the one command the GPU workflow calls after a push to `autopilot`.
+
+    python bench/gpu_run.py --before SHA --after SHA [--root DIR] [--dry-run]
+
+Steps, in order. Anything wrong before the launch stops the run with nothing spent.
+
+1. Find the request file the push added: `git diff --name-status --no-renames BEFORE AFTER`,
+   paths under `runs/requests/`. Exactly one file must be added. A push that adds none or several,
+   or that edits or deletes a request file, is refused.
+2. Parse the request and build the Modal command for its kind. Only `smoke` is wired so far.
+   `repeats` is refused until the Modal app writes repeats to their own directory (plan slice 13),
+   because today it would overwrite the one-run-per-cell files in `results/`.
+3. Run the budget check of `bench/gpu_request.py` against `results/SPEND.md`. On abort, nothing
+   is launched and no ledger row is written.
+4. Run the command with the request's time limit. At the limit the client gets SIGINT, then
+   SIGKILL after a grace period. `modal run` stops its app when the client exits, and no command
+   here passes `--detach`. Every Modal function also has a fixed timeout (`matrix.py`).
+5. Append one ledger row whatever the outcome. The measured time is the wall time of the whole
+   `modal run` command, which includes image builds, so it is never less than the GPU time. A run
+   that failed, timed out, or whose time is unknown is charged at its full limit (`spend.py`).
+6. Write `results/runs/<request>.json` with the decision, the command, the outcome, the cost and
+   the last lines of output, with Modal token values removed. The next day's cloud run reads it.
+
+Exit codes: 0 the run succeeded, 1 refused by the budget check, 2 bad input, 3 the run failed or
+timed out. `--dry-run` stops after step 3 and prints the decision and the command.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+
+import gpu_request
+import spend
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUESTS_PREFIX = "runs/requests/"
+RECORDS_DIR = Path("results") / "runs"
+LEDGER = Path("results") / "SPEND.md"
+TAIL_LINES = 60
+GRACE_SECONDS = 60
+NO_BASE = re.compile(r"^0+$")
+SECRET_ENV = ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+# Modal token ids start with "ak-" and secrets with "as-". Removed from output even if the
+# environment values are not known to this process.
+TOKEN_SHAPE = re.compile(r"\b(?:ak|as)-[A-Za-z0-9]{8,}")
+
+COMMANDS = {"smoke": ["modal", "run", "bench/modal_app.py::smoke"]}
+
+
+class DriverError(Exception):
+    """Bad input: nothing is launched and nothing is charged."""
+
+
+@dataclass(frozen=True)
+class RunResult:
+    returncode: int | None
+    seconds: float
+    timed_out: bool
+    output: str
+
+
+@dataclass(frozen=True)
+class Outcome:
+    exit_code: int
+    outcome: str
+    reason: str
+    argv: list[str] | None
+    row: spend.Row | None
+
+
+def pick_request(name_status: str) -> str:
+    """The one request file a push added, from `git diff --name-status --no-renames` output."""
+    added = []
+    for line in name_status.splitlines():
+        if not line.strip():
+            continue
+        status, _, path = line.partition("\t")
+        if not path.startswith(REQUESTS_PREFIX):
+            continue
+        if status != "A":
+            raise DriverError(f"request files are never edited or deleted, this push has {status} {path}")
+        if not path.endswith(".json"):
+            raise DriverError(f"files under {REQUESTS_PREFIX} must be .json request files, got {path}")
+        added.append(path)
+    if not added:
+        raise DriverError("no request file was added by this push")
+    if len(added) > 1:
+        raise DriverError(f"this push adds {len(added)} request files, one push may add only one: {', '.join(added)}")
+    return added[0]
+
+
+def changed_files(root: Path, before: str, after: str) -> str:
+    if NO_BASE.match(before):
+        raise DriverError("the push has no base commit, so the added request file cannot be found")
+    done = subprocess.run(
+        ["git", "diff", "--name-status", "--no-renames", before, after, "--", REQUESTS_PREFIX],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        raise DriverError(f"git diff failed: {done.stderr.strip()[:300]}")
+    return done.stdout
+
+
+def command(req: gpu_request.Request) -> list[str]:
+    if req.kind not in COMMANDS:
+        raise DriverError(f"kind {req.kind} is not wired to the Modal app yet")
+    return list(COMMANDS[req.kind])
+
+
+def real_runner(argv: list[str], *, cwd: Path, timeout_s: int) -> RunResult:
+    """Run argv, stopping it at timeout_s: SIGINT to its process group, then SIGKILL."""
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+    )
+    try:
+        out, _ = proc.communicate(timeout=timeout_s)
+        return RunResult(proc.returncode, time.monotonic() - started, False, out or "")
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGINT)
+        try:
+            out, _ = proc.communicate(timeout=GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            out, _ = proc.communicate()
+        return RunResult(None, time.monotonic() - started, True, out or "")
+
+
+def redact(text: str) -> str:
+    for name in SECRET_ENV:
+        value = os.environ.get(name, "")
+        if value:
+            text = text.replace(value, "[redacted]")
+    return TOKEN_SHAPE.sub("[redacted]", text)
+
+
+def _tail(output: str) -> list[str]:
+    return redact(output).splitlines()[-TAIL_LINES:]
+
+
+def _write_record(root: Path, name: str, record: dict) -> None:
+    """Write once. A record that exists is never overwritten, so a refused retry keeps the first."""
+    directory = root / RECORDS_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.json"
+    if path.exists():
+        return
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
+def _now() -> str:
+    return datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+
+
+def run_request(path: Path, *, root: Path, today: str, runner=real_runner, dry_run: bool = False) -> Outcome:
+    """Steps 2 to 6 for one request file. Pure apart from the runner and the files under root."""
+    root = Path(root)
+    path = Path(path)
+    try:
+        req = gpu_request.parse(path)
+        argv = command(req)
+    except (gpu_request.RequestError, DriverError, OSError) as err:
+        return Outcome(2, "invalid", str(err), None, None)
+
+    decision = gpu_request.check(path, today=today, ledger=root / LEDGER, requests_dir=path.parent)
+    base = {
+        "request": req.name,
+        "kind": req.kind,
+        "question": req.question,
+        "limit_minutes": req.limit_minutes,
+        "gpu": req.gpu,
+        "decision": gpu_request.describe(decision).splitlines(),
+        "reasons": list(decision.reasons),
+    }
+    if not decision.go:
+        if not dry_run:
+            _write_record(root, req.name, {**base, "outcome": "refused", "argv": None, "checked_at": _now()})
+        return Outcome(1, "refused", "; ".join(decision.reasons), None, None)
+    if dry_run:
+        return Outcome(0, "dry-run", gpu_request.describe(decision), argv, None)
+
+    started_at = _now()
+    result: RunResult | None = None
+    error = ""
+    try:
+        result = runner(argv, cwd=root, timeout_s=req.limit_minutes * 60)
+    except Exception as err:  # noqa: BLE001 - any failure still gets its ledger row
+        error = f"{type(err).__name__}: {err}"
+
+    if result is None:
+        outcome, measured, returncode, output = "unknown", None, None, error
+    else:
+        measured = Decimal(str(result.seconds)) / 60
+        returncode = result.returncode
+        output = result.output
+        if result.timed_out:
+            outcome = "timeout"
+        elif result.returncode == 0:
+            outcome = "success"
+        else:
+            outcome = "failed"
+    row = spend.append(root / LEDGER, spend.Entry(today, req.name, outcome, req.gpu, req.limit_minutes, measured))
+    _write_record(
+        root,
+        req.name,
+        {
+            **base,
+            "outcome": outcome,
+            "argv": argv,
+            "returncode": returncode,
+            "started_at": started_at,
+            "finished_at": _now(),
+            "measured_minutes": None if measured is None else str(row.entry.measured_minutes),
+            "charged_minutes": str(row.charged_minutes),
+            "charged_usd": str(row.cost),
+            "ledger_total_usd": str(row.total),
+            "error": redact(error) or None,
+            "output_tail": _tail(output),
+        },
+    )
+    return Outcome(0 if outcome == "success" else 3, outcome, redact(error), argv, row)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--before", required=True, help="commit before the push")
+    ap.add_argument("--after", required=True, help="commit after the push")
+    ap.add_argument("--root", type=Path, default=ROOT, help="repository root")
+    ap.add_argument("--dry-run", action="store_true", help="check and print, launch nothing, write nothing")
+    args = ap.parse_args(argv)
+    root = args.root.resolve()
+    try:
+        relative = pick_request(changed_files(root, args.before, args.after))
+    except DriverError as err:
+        print(f"gpu_run: {err}", file=sys.stderr)
+        return 2
+    outcome = run_request(root / relative, root=root, today=gpu_request.utc_today(), dry_run=args.dry_run)
+    if outcome.argv:
+        print("command: " + " ".join(outcome.argv))
+    print(f"outcome: {outcome.outcome}")
+    if outcome.reason:
+        print(outcome.reason)
+    if outcome.row:
+        print(
+            f"charged {outcome.row.charged_minutes} min, {outcome.row.cost} USD; ledger total {outcome.row.total} USD"
+        )
+    return outcome.exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -269,7 +269,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 - [x] **9. Scout 2.** Done Dec 4, 2026. Search both trackers for open issues about batch-dependent output,
   determinism at temperature 0, seeds, prefix cache and output differences, and usage or token
   accounting in streaming. For each candidate write reproduction steps.
-- [ ] **10. Run driver.** `bench/gpu_run.py`: the one command the workflow calls. It finds the
+- [x] **10. Run driver.** Done Dec 5, 2026. `bench/gpu_run.py`: the one command the workflow calls. It finds the
   request file changed by the push (exactly one, or it stops), runs the budget check, builds the
   Modal command for the request kind, runs it under the time limit, moves result files to their
   directory, and appends the ledger row whatever the outcome. `modal_app.py` gets fixed timeouts
@@ -279,6 +279,12 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 - [ ] **11. Workflow file.** `.github/workflows/gpu-run.yml` as described in "GPU runs". The job
   has `timeout-minutes`, write permission for repository contents only, and a concurrency group
   so two runs never overlap. It commits only files under `results/` and pushes to `autopilot`.
+  It calls `python bench/gpu_run.py --before <push before> --after <push sha>`. The job time
+  limit must cover the request cap (60 minutes), the driver's 1 minute grace after SIGINT, and
+  setup, and the commit step must run even when the driver exits non-zero, so the ledger row and
+  `results/runs/<request>.json` always reach the branch. The `smoke` entry point needs
+  `build/loadgen-linux-amd64`, so the job builds it with `actions/setup-go` and `make loadgen`
+  before the driver runs.
   No request file is pushed in this slice, so the workflow does not start. Test: a pytest reads
   the workflow text and fails on a schedule, manual, `pull_request` or `pull_request_target`
   trigger, on any action outside the three allowed, on a missing time limit, on shell tracing or
@@ -295,7 +301,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 
 - [ ] **13. Repeats in the matrix and the Modal app. Request: repeats r01.** `--repeats N` in
   `matrix.py` with the cost estimate scaled, and a loop in `modal_app.py` that writes each repeat
-  to `results/repeats/rNN/` and pulls nested directories back. Per-request records of repeats are
+  to `results/repeats/rNN/` and pulls nested directories back. The run driver learns the
+  `repeats` command (it refuses that kind until then, see the Dec 5 edit). Per-request records of repeats are
   kept (the ignore rule only covers the top level of `results/`). Test: estimate, directory
   names, argument lists. The request is one pass of the 21 cells.
 
@@ -477,3 +484,13 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   the first request of each as cold (vLLM 58899 and 40896). Slice 19 handles SGLang seeds per
   slice 15's check. Slice 15 gets two checks to make. No slice was added or removed, and the end
   date did not move.
+- **Dec 5, 2026 (slice 10).** The driver runs the `smoke` kind only. A `repeats` request is
+  refused before launch with "not wired", because the Modal app still writes its files to the top
+  of `results/` and would overwrite the one-run-per-cell files. Slice 13 adds the `repeats`
+  command together with the `results/repeats/rNN/` layout. The driver also writes a run record,
+  `results/runs/<request>.json` (decision, command, outcome, cost, last 60 lines of output with
+  Modal token values removed), which the next day's run reads; a record is written once and never
+  overwritten. The time limits moved into `matrix.py` (`MAX_RUN_MINUTES`, `FUNCTION_TIMEOUT_S`,
+  `SMOKE_TIMEOUT_S`) with the same values as before (60 minutes, 60 minutes, 10 minutes).
+  Slice 11 gains the notes above on how the workflow calls the driver. No slice was added or
+  removed, and the end date did not move.

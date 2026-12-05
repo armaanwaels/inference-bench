@@ -61,7 +61,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUESTS_DIR = ROOT / "runs" / "requests"
 
 BUDGET_USD = Decimal(100)
-MAX_LIMIT_MINUTES = 60
+MAX_LIMIT_MINUTES = matrix.MAX_RUN_MINUTES
 MAX_REPEATS = 10
 
 KINDS = ("smoke", "repeats")

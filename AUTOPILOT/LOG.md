@@ -644,3 +644,73 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 - Nothing is required.
 - Optional, when convenient: look at the 40896 candidate in `UPSTREAM.md`. If it is the issue you
   would like to work on, nothing changes in the plan; slice 15 compares it with the others.
+
+## Dec 5, 2026: slice 10 (run driver)
+
+**Actions result of the last push**
+
+- Run 47446541807, workflow `test`, on `autopilot` at 7a2b36c (slice 9): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- Run 47446541925, workflow `loadgen-mock`, on `autopilot` at 7a2b36c: concluded success.
+- No GPU workflow exists yet. Nothing has been spent. `results/SPEND.md` has no rows.
+
+**Slice 10 done**
+
+- `bench/gpu_run.py`: the one command the GPU workflow will call,
+  `python bench/gpu_run.py --before SHA --after SHA [--dry-run]`. Exit 0 success, 1 refused by
+  the budget check, 2 bad input, 3 the run failed or timed out. The steps are in its docstring.
+- It finds the request file the push added with `git diff --name-status --no-renames`. A push
+  that adds no request file, adds two, edits or deletes one, or adds a file under
+  `runs/requests/` that is not `.json` is refused with nothing launched.
+- It runs the slice 8 budget check first. On abort nothing is launched and no ledger row is
+  written; a record of the refusal is written instead.
+- It runs the command with the request's time limit. At the limit the `modal run` client gets
+  SIGINT, then SIGKILL after 60 seconds. Modal's docs (checked today) say an app started with
+  `modal run` stops when the client exits, unless `--detach` is given. No command here passes
+  `--detach`, and a test guards that.
+- It appends one ledger row whatever the outcome: success at the measured time, failed, timeout
+  or unknown (the runner itself raised) at the full limit or more. The measured time is the wall
+  time of the whole `modal run` command, image builds included, so it is never below GPU time.
+- It writes `results/runs/<request>.json`: decision, command, outcome, cost, ledger total, and
+  the last 60 lines of output with the Modal token values and anything shaped like a Modal token
+  removed. Written once, never overwritten. The next day's run reads this file.
+- Only the `smoke` kind is wired. A `repeats` request is refused as "not wired" because the Modal
+  app still writes to the top of `results/` and would overwrite the one-run-per-cell files.
+  Slice 13 wires it together with `results/repeats/rNN/`.
+- Fixed Modal timeouts: the limits moved into `matrix.py` (`MAX_RUN_MINUTES = 60`,
+  `FUNCTION_TIMEOUT_S`, `SMOKE_TIMEOUT_S`). Every `@app.function` in `modal_app.py` now names one
+  of them, and `gpu_request.MAX_LIMIT_MINUTES` is the same constant. The values did not change
+  (60, 60 and 10 minutes), so Modal behaviour is the same as before.
+- PLAN.md: slice 10 marked done. Slice 11 gained notes on how the workflow calls the driver (the
+  push before and after commits, a job limit above 60 minutes plus the grace and setup, the
+  commit step runs even when the driver fails, `make loadgen` before smoke). Slice 13 now also
+  wires `repeats` in the driver. Logged under "Edits after the Nov 26 revision". No slice added
+  or removed, and the end date did not move.
+- No request file was committed and nothing was launched. No dependency was added, `uv.lock` is
+  unchanged.
+
+**Tests**
+
+- Test first: `tests/test_gpu_run.py` has 31 test cases. Before the change the file failed at
+  import (no module `gpu_run`). After the change all 31 pass. Modal is never called: tests use a
+  fake runner, or the real runner on a short local Python command (one of them is stopped at a
+  1 second limit). Every number in the file is a fixture.
+- `uv run --python 3.11 pytest -q` (Python 3.11, the version CI uses): 306 passed, 8 skipped
+  (275 old, 31 new; the 8 skipped are the end to end tests that need a Go build).
+- The same suite under Python 3.13: 306 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 25 files already
+  formatted.
+- `bench/modal_app.py` was imported once in the cloud run to confirm the new constant names
+  resolve. No Modal call was made.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+
+**Next slice**
+
+- Slice 11: the workflow file `.github/workflows/gpu-run.yml`, with a pytest that reads it and
+  fails on a forbidden trigger, a third-party action, a missing time limit, shell tracing, an
+  environment dump, or a secret outside the Modal step. No request file is pushed with it.
+
+**Armaan must do**
+
+- Nothing is required.
