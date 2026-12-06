@@ -714,3 +714,95 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 **Armaan must do**
 
 - Nothing is required.
+
+## Dec 6, 2026: slice 11 (GPU run workflow file)
+
+**Actions result of the last push**
+
+- Run 47582099061, workflow `test`, on `autopilot` at 7569675 (slice 10): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- Run 47582099084, workflow `loadgen-mock`, on `autopilot` at 7569675: concluded success.
+- No GPU workflow existed before this slice. Nothing has been spent. `results/SPEND.md` has no
+  rows.
+
+**Slice 11 done**
+
+- `.github/workflows/gpu-run.yml`. One trigger: a push to `autopilot` that changes a file under
+  `runs/requests/`. No schedule, no manual trigger, no pull request trigger of any kind.
+- Steps: checkout with full history (the driver diffs the push range), setup-go and `make loadgen`
+  (the smoke entry point needs `build/loadgen-linux-amd64`), setup-python 3.11 and
+  `pip install "modal==1.5.5"` (the version in `uv.lock`), then
+  `python bench/gpu_run.py --before "$PUSH_BEFORE" --after "$PUSH_AFTER"`, then the commit step.
+- Actions used: `actions/checkout@v4`, `actions/setup-go@v5`, `actions/setup-python@v5` only, the
+  same versions as the existing workflows.
+- Secrets: `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` reach the driver step only, as two
+  environment variables. No step prints the environment or traces the shell. Values from the
+  push event reach scripts only through environment variables, never pasted into script text.
+- Time limits: the driver stops a request at its own limit (60 minutes at most, then 1 minute of
+  grace), the driver step stops at 65 minutes, the job at 80, and every other command step at 5.
+  The Modal functions keep their fixed timeouts from `matrix.py`.
+- Rights: `contents: write` only. A concurrency group `gpu-run` with `cancel-in-progress: false`,
+  so two runs never overlap.
+- The commit step runs whatever the driver did (`if: always()`), so the ledger row and
+  `results/runs/<request>.json` reach the branch. It stages `results/` only, refuses to commit if
+  anything else is staged, does nothing when there is nothing new, and pushes to
+  `refs/heads/autopilot` only, never with force. If the push is refused because the branch moved,
+  it rebases on the branch and tries again, at most three pushes. A push made with the job token
+  does not start another workflow run.
+- No request file was pushed, so this push does not start the workflow. The guard test
+  `test_no_request_is_committed_yet` still holds; slice 12 removes it.
+- PLAN.md: slice 11 marked done, slice 12 gained a note on the UTC date check, and the details
+  above are listed under "Edits after the Nov 26 revision". No slice added or removed, and the end
+  date did not move.
+- No code under `bench/` changed. No dependency was added, `uv.lock` is unchanged.
+
+**Tests**
+
+- Test first: `tests/test_gpu_workflow.py` has 45 test cases. Before the workflow existed all 45
+  failed. After it was written 43 passed and 2 failed; both were mistakes in the test's own
+  reading of the layout (indentation kept in a block, and `; then` after `git push`), fixed in
+  the test without loosening what it checks. Then all 45 pass.
+- The tests check: the exact trigger block and no other trigger word anywhere; only the three
+  actions, each with a version; full history on checkout; the Modal client at the `uv.lock`
+  version; the driver step limit above the request cap plus grace, the job limit at least 10
+  minutes above that, a limit on every command step; `contents: write` only; the concurrency
+  group; secrets only in the driver step as the two environment variables; expressions only as
+  environment values; no shell tracing, environment dump or debug switch; the push range passed
+  to the driver, no `--dry-run`, no `--detach`; the load generator built before the driver; the
+  commit step always runs, stages `results/` only, checks for staged files outside `results/`,
+  and pushes to `autopilot` only with no force, no other branch, no tag and no token in a URL.
+- Mutation check by hand: 14 bad edits of the workflow (a manual trigger, a second branch, a
+  third-party action, the commit step not always run, shell tracing, a secret in another step,
+  the driver limit at 61, the job limit at 70, `git add -A`, a force push, an extra permission,
+  an expression pasted into a script, another Modal version, a shallow checkout). Each one made
+  at least one test fail. The file was restored after each.
+- actionlint 1.7.12 (installed from PyPI as `actionlint-py` for this check only, not added to the
+  project) reports no problem on `gpu-run.yml` or `loadgen-mock.yml`. shellcheck (from
+  `shellcheck-py`, also not added) reports no problem on the commit step script.
+- The commit step script was run against a local throwaway git remote in four cases: result
+  files changed (one commit, pushed), nothing changed (no commit, exit 0), the branch moved
+  meanwhile (first push refused, rebased, second push accepted), a file outside `results/`
+  staged (refused, exit 1, nothing pushed).
+- `uv run --python 3.11 pytest -q` (Python 3.11.18, the version CI uses): 351 passed, 8 skipped
+  (306 old, 45 new; the 8 skipped are the end to end tests that need a Go build).
+- The same suite under Python 3.13.18: 351 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 26 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it, and the next run reads the result.
+- Not tested, and cannot be before slice 12: the workflow on GitHub itself (secrets, Modal, the
+  push back to `autopilot`). The smoke request of slice 12 is that test.
+
+**Next slice**
+
+- Slice 12: the first request, `smoke` (image checks on CPU, no GPU). Before pushing it, the next
+  run confirms from the Actions list that this push did not start `gpu-run`, and that `test` and
+  `loadgen-mock` are green.
+
+**Armaan must do**
+
+- Nothing is required.
+- Worth knowing: the workflow needs write access to repository contents through the job token. If
+  the repository or account setting for workflow permissions blocks that, or `autopilot` has a
+  branch rule against pushes from Actions, the slice 12 smoke run will show it and the next log
+  entry will say so.

@@ -1,0 +1,83 @@
+name: gpu-run
+# Runs one GPU run request on Modal and commits its result files to autopilot.
+# Written by the autopilot, PLAN.md slice 11. The rules are in PLAN.md, section "GPU runs".
+#
+# - Starts only on a push to autopilot that changes a file under runs/requests/. One request file
+#   is one run. bench/gpu_run.py refuses a push that adds none, adds two, or edits one.
+# - Uses only actions/checkout, actions/setup-go and actions/setup-python.
+# - The Modal token reaches the driver step only, as two environment variables. No step prints the
+#   environment or traces the shell. The driver removes token values from what it records.
+# - Time limits: each Modal function has a fixed timeout (bench/matrix.py), the driver stops the
+#   request at its own limit (at most 60 minutes, then 1 minute of grace), the driver step stops at
+#   65 minutes and the job at 80.
+# - The budget check runs inside the driver before anything is launched, against results/SPEND.md.
+# - The commit step runs whatever the driver did, so the ledger row and the run record always
+#   reach the branch. It stages results/ only and pushes to autopilot only, never with force.
+#   A push made with the job token does not start another workflow run.
+on:
+  push:
+    branches: [autopilot]
+    paths: ["runs/requests/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gpu-run
+  cancel-in-progress: false
+
+jobs:
+  gpu-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build the load generator for the Modal images
+        timeout-minutes: 5
+        run: make loadgen
+      - name: Install the Modal client at the locked version
+        timeout-minutes: 5
+        run: python -m pip install "modal==1.5.5"
+      - name: Check the budget and run the request
+        timeout-minutes: 65
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python bench/gpu_run.py --before "$PUSH_BEFORE" --after "$PUSH_AFTER"
+      - name: Commit the result files to autopilot
+        if: always()
+        timeout-minutes: 5
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- results/
+          outside="$(git diff --cached --name-only | grep -v '^results/' || true)"
+          if [ -n "$outside" ]; then
+            echo "refusing to commit files outside results/:"
+            echo "$outside"
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "no result files to commit"
+            exit 0
+          fi
+          git commit -q -m "Add the result files of a GPU run request"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:refs/heads/autopilot; then
+              exit 0
+            fi
+            echo "push attempt $attempt was refused, rebasing on the branch and trying again"
+            git fetch -q origin autopilot
+            git rebase -q FETCH_HEAD
+          done
+          exit 1

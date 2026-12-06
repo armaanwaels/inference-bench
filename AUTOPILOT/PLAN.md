@@ -276,7 +276,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   that match the request limit. Test: with a fake runner in place of Modal, so nothing is
   launched: the command per kind, the ledger row on success, on failure and on timeout, and a
   refusal when two request files change in one push.
-- [ ] **11. Workflow file.** `.github/workflows/gpu-run.yml` as described in "GPU runs". The job
+- [x] **11. Workflow file.** Done Dec 6, 2026. `.github/workflows/gpu-run.yml` as described in "GPU runs". The job
   has `timeout-minutes`, write permission for repository contents only, and a concurrency group
   so two runs never overlap. It commits only files under `results/` and pushes to `autopilot`.
   It calls `python bench/gpu_run.py --before <push before> --after <push sha>`. The job time
@@ -296,6 +296,11 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   workflow cannot reach Modal or cannot push, that goes to LOG.md as a step for Armaan.
   The test `test_no_request_is_committed_yet` in `tests/test_gpu_request.py` guards against an
   early request and is removed in this slice.
+  The request file is dated with the UTC day, and the workflow's budget check compares it with
+  the UTC day when the workflow runs. The cloud runs have pushed around 23:20 UTC, so a queued
+  workflow could start after midnight and refuse the request (nothing is spent, and the refusal
+  record says so). If that happens, the next request is a new file on a later day, as the rules
+  already say.
 
 ### Part C: first repeated run (goal 1)
 
@@ -494,3 +499,10 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   `SMOKE_TIMEOUT_S`) with the same values as before (60 minutes, 60 minutes, 10 minutes).
   Slice 11 gains the notes above on how the workflow calls the driver. No slice was added or
   removed, and the end date did not move.
+- **Dec 6, 2026 (slice 11).** The workflow follows slice 11 with these details: the driver step
+  stops at 65 minutes and the job at 80; every step that runs a command has its own limit; the
+  Modal client is installed at the version in `uv.lock` (1.5.5); values from the push event reach
+  the driver only as environment variables; the commit step refuses to commit if anything outside
+  `results/` is staged, and when its push is refused because the branch moved, it rebases on the
+  branch and tries again, at most three pushes, never with force. Slice 12 gained a note on the
+  UTC date check. No slice was added or removed, and the end date did not move.
