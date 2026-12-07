@@ -1,0 +1,33 @@
+{
+  "request": "2026-12-07-smoke",
+  "kind": "smoke",
+  "question": "Does the workflow build the images, reach Modal with the repository secrets, commit result files to autopilot and write the ledger row, with no GPU?",
+  "limit_minutes": 30,
+  "gpu": "none",
+  "decision": [
+    "request 2026-12-07-smoke: smoke, gpu none, 0 cells, 1 pass(es), limit 30 min",
+    "question: Does the workflow build the images, reach Modal with the repository secrets, commit result files to autopilot and write the ledger row, with no GPU?",
+    "estimate 30.00 min, 0.2222 USD; worst case 0.2222 USD; ledger total 0 USD; budget 100 USD",
+    "decision: go"
+  ],
+  "reasons": [],
+  "outcome": "failed",
+  "argv": [
+    "modal",
+    "run",
+    "bench/modal_app.py::smoke"
+  ],
+  "returncode": 1,
+  "started_at": "2026-12-07T23:20:58+00:00",
+  "finished_at": "2026-12-07T23:20:59+00:00",
+  "measured_minutes": "0.02",
+  "charged_minutes": "30.00",
+  "charged_usd": "0.2222",
+  "ledger_total_usd": "0.2222",
+  "error": null,
+  "output_tail": [
+    "\u256d\u2500 Error \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
+    "\u2502 Token ID is malformed                                                        \u2502",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f"
+  ]
+}
