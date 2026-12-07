@@ -290,7 +290,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   trigger, on any action outside the three allowed, on a missing time limit, on shell tracing or
   an environment dump, and on a secret used outside the Modal step. The next run confirms from
   the Actions list that this push did not start the workflow.
-- [x] **12. Request: smoke check, no GPU.** Request pushed Dec 7, 2026; the next run reads the result. The first request runs the existing `smoke` entry
+- [x] **12. Request: smoke check, no GPU.** Done Dec 7, 2026. The workflow ran, wrote the ledger row
+  and the run record, and pushed them to `autopilot`. Modal refused the token ("Token ID is
+  malformed"), so nothing ran on Modal. GPU requests wait until Armaan fixes the secret. The first request runs the existing `smoke` entry
   point (image checks on CPU). It proves the build, the secrets, the commit back to `autopilot`
   and the ledger row before any GPU time is bought. The next run reads the result. If the
   workflow cannot reach Modal or cannot push, that goes to LOG.md as a step for Armaan.
@@ -307,7 +309,11 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 - [ ] **13. Repeats in the matrix and the Modal app. Request: repeats r01.** `--repeats N` in
   `matrix.py` with the cost estimate scaled, and a loop in `modal_app.py` that writes each repeat
   to `results/repeats/rNN/` and pulls nested directories back. The run driver learns the
-  `repeats` command (it refuses that kind until then, see the Dec 5 edit). Per-request records of repeats are
+  `repeats` command (it refuses that kind until then, see the Dec 5 edit). The driver also checks,
+  before the budget check, that `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` are set and have the
+  shape Modal uses (`ak-` and `as-`), without printing them. A request that fails this is
+  refused with no ledger row, because nothing can launch (Dec 7 smoke run). The request r01 is
+  pushed only after a smoke request has succeeded; until then slice 13 does its code part only. Per-request records of repeats are
   kept (the ignore rule only covers the top level of `results/`). Test: estimate, directory
   names, argument lists. The request is one pass of the 21 cells.
 
@@ -506,3 +512,13 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   `results/` is staged, and when its push is refused because the branch moved, it rebases on the
   branch and tries again, at most three pushes, never with force. Slice 12 gained a note on the
   UTC date check. No slice was added or removed, and the end date did not move.
+- **Dec 7, 2026 (slice 12).** The smoke request ran on Dec 7 at 23:20 UTC. The workflow built,
+  ran the driver, wrote the ledger row and the run record, and pushed them to `autopilot`, and that
+  push started no other workflow. `modal run` stopped after about one second with "Token ID is
+  malformed", so the Modal secret has to be fixed before any GPU request. Slice 13 gains a
+  token shape check in the driver, and its request r01 waits for a smoke request that succeeds.
+  Once the shape check is in (slice 13), each daily run pushes one new smoke request until one
+  succeeds; a request the shape check refuses launches nothing and adds no ledger row. Repeats
+  requests (r01 onward) start only after that. No slice was added or removed. Code slices go on
+  as planned; only the requests wait, so the end date moves only if the fix takes long enough
+  that the planned requests no longer fit before slice 36.

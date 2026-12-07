@@ -27,6 +27,16 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 7, 2026. ACTION NEEDED: Modal refused the token in the GPU workflow.** The first request
+  (smoke, no GPU) ran on Dec 7 at 23:20 UTC. `modal run` stopped after about one second with
+  "Token ID is malformed". Nothing ran on Modal. The repository secret `MODAL_TOKEN_ID` is
+  missing, empty, or not a Modal token id (they start with `ak-`; a pasted space or line break, or
+  the id and secret swapped, gives the same error). Please set `MODAL_TOKEN_ID` and
+  `MODAL_TOKEN_SECRET` again under the repository's Actions secrets, from a token made with
+  `modal token new` or on modal.com. The autopilot cannot read or check secrets. Until a smoke
+  request succeeds, no GPU request is pushed. Everything else about the workflow worked: it
+  built, wrote the ledger row and run record, and pushed them to `autopilot`.
+
 ## Nov 26, 2026: slice 0, first run (plan and files)
 
 **Done**
@@ -806,3 +816,84 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   the repository or account setting for workflow permissions blocks that, or `autopilot` has a
   branch rule against pushes from Actions, the slice 12 smoke run will show it and the next log
   entry will say so.
+
+## Dec 7, 2026: slice 12 (first request: smoke check, no GPU)
+
+**Actions result of the last push**
+
+- Run 47715811233, workflow `test`, on `autopilot` at f8602e7 (slice 11): concluded success. This
+  is the CI result for the Go job that the cloud run cannot run itself.
+- Run 47715811230, workflow `loadgen-mock`, on `autopilot` at f8602e7: concluded success.
+- The slice 11 push did not start `gpu-run`, as intended (it changed no file under
+  `runs/requests/`).
+
+**Slice 12 done**
+
+- Pushed `runs/requests/2026-12-07-smoke.json` (kind `smoke`, limit 30 minutes) in commit 2bb0755.
+  The local budget check before the push said go: estimate and worst case 0.2222 dollars (smoke
+  has no time model, so both are the full limit at the container rate), ledger total 0.
+- Removed the guard test `test_no_request_is_committed_yet` from `tests/test_gpu_request.py`, as
+  the plan said.
+- New `tests/test_requests_committed.py`: every committed request file is valid and within the
+  cap, at most one per date, the smoke request is the first, it passes the budget check on its own
+  date against an empty ledger, and a driver dry run gives the `smoke` command and writes nothing.
+
+**The GPU workflow result (read in this same run, since it finished in under a minute)**
+
+- Run 47943387003, workflow `gpu-run`, on `autopilot` at 2bb0755: concluded failure. Started
+  23:20:30 UTC, ended 23:21:03 UTC.
+- Checkout, Go setup, `make loadgen`, Python setup and `pip install "modal==1.5.5"` all passed.
+- The driver found the one request file, the budget check said go, and it ran
+  `modal run bench/modal_app.py::smoke`. That command exited with code 1 after about one second.
+  The output (from `results/runs/2026-12-07-smoke.json`) is one line: "Token ID is malformed".
+  So Modal refused the token before anything was built or run. See the notice at the top.
+- The commit step worked: the workflow pushed commit 99ed610 to `autopilot` with one ledger row
+  and the run record, and that push started no other workflow run.
+- Ledger: one row, outcome `failed`, measured 0.02 minutes, charged 30.00 minutes, 0.2222 dollars,
+  total 0.2222 dollars. This is the rule for a failed run (charged at the full limit). Modal
+  refused the call at sign in, so the real Modal charge for this run is very likely zero; Armaan
+  can confirm on the Modal billing page. The row is kept as written, because the ledger is never
+  edited.
+- What this run proved: the trigger, the three actions, the Go build, the Modal client install,
+  the request detection, the budget check, the ledger row, the run record and the push back to
+  `autopilot` with the job token. Not yet proved: Modal auth, the image builds, the CPU checks.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision")**
+
+- Slice 12 marked done with its outcome.
+- Slice 13 gains a check in the driver, before the budget check, that both Modal token variables
+  are set and have Modal's shape, without printing them. A request that fails it launches nothing
+  and adds no ledger row, so a bad secret costs nothing in the ledger. After that, each daily run
+  pushes one new smoke request until one succeeds. Repeats requests start only after that.
+- No slice added or removed. Code slices go on as planned.
+
+**Tests**
+
+- Test first: `tests/test_requests_committed.py` had 4 failures before the request file existed (1
+  passed, 1 skipped for an empty list). After the file was added: all pass.
+- `uv run --python 3.11 pytest -q` (Python 3.11.18, the version CI uses): 356 passed, 8 skipped,
+  three runs. (351 old, minus the removed guard test, plus 6 new.)
+- `uv run pytest -q` (Python 3.13.18): one run had 1 failure,
+  `tests/test_mock_batch.py::test_requests_one_at_a_time_are_never_in_flight_together`; the next
+  three runs of the full suite and three runs of that file passed (356 passed, 8 skipped). This
+  looks like a race in that test: it reads `in_flight` right after the client gets its answer,
+  and the server may not have counted the request out yet. It was not changed today. It goes into
+  slice 13 as a small fix (wait for the count, as other tests do with `wait_for`).
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 27 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it: `test` and `loadgen-mock` on 2bb0755 both concluded success.
+
+**Next slice**
+
+- Slice 13: repeats in the matrix and the Modal app, the `repeats` command in the driver, the
+  token shape check, and the flaky test fix. Its request r01 is not pushed until a smoke request
+  succeeds. If the secret is fixed by then, the next run pushes a new smoke request instead of r01.
+
+**Armaan must do**
+
+- Fix the Modal secrets in the repository settings (see the notice at the top). This is the one
+  thing blocking GPU runs.
+- Worth knowing: GitHub warns that `actions/checkout@v4`, `actions/setup-go@v5` and
+  `actions/setup-python@v5` target Node.js 20 and are being run on Node.js 24. They still work.
+  Moving to newer major versions of the same three actions can be a later slice if wanted.
