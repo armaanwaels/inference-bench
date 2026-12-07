@@ -290,7 +290,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   trigger, on any action outside the three allowed, on a missing time limit, on shell tracing or
   an environment dump, and on a secret used outside the Modal step. The next run confirms from
   the Actions list that this push did not start the workflow.
-- [ ] **12. Request: smoke check, no GPU.** The first request runs the existing `smoke` entry
+- [x] **12. Request: smoke check, no GPU.** Request pushed Dec 7, 2026; the next run reads the result. The first request runs the existing `smoke` entry
   point (image checks on CPU). It proves the build, the secrets, the commit back to `autopilot`
   and the ledger row before any GPU time is bought. The next run reads the result. If the
   workflow cannot reach Modal or cannot push, that goes to LOG.md as a step for Armaan.

@@ -1,0 +1,5 @@
+{
+  "kind": "smoke",
+  "question": "Does the workflow build the images, reach Modal with the repository secrets, commit result files to autopilot and write the ledger row, with no GPU?",
+  "limit_minutes": 30
+}

@@ -362,8 +362,3 @@ def test_cli_exit_2_on_an_invalid_request(requests_dir, ledger):
     done = run_cli("check", str(path), "--ledger", str(ledger))
     assert done.returncode == 2
     assert "kind" in done.stderr
-
-
-def test_no_request_is_committed_yet():
-    # Slice 12 pushes the first request. Until the workflow exists, none may be committed.
-    assert not list((ROOT / "runs" / "requests").glob("*.json"))
