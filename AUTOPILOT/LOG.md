@@ -27,6 +27,16 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 8, 2026. STILL NEEDED: the Modal secrets are set but are not Modal tokens.** The new
+  check in the driver ran on today's smoke request at 23:27 UTC and said: `MODAL_TOKEN_ID` does
+  not start with `ak-`, and `MODAL_TOKEN_SECRET` does not start with `as-`. Both are set, neither
+  is empty, neither has a space or line break, and they are not simply swapped. So each holds
+  something other than a Modal token id and secret. Nothing was launched and no ledger row was
+  written (total still 0.2222 dollars). Please make a token with `modal token new` or on
+  modal.com (Settings, API tokens) and paste the id (`ak-...`) into `MODAL_TOKEN_ID` and the
+  secret (`as-...`) into `MODAL_TOKEN_SECRET` under the repository's Actions secrets. Each daily
+  run pushes a new smoke request until one succeeds, so no other step is needed.
+
 - **Dec 7, 2026. ACTION NEEDED: Modal refused the token in the GPU workflow.** The first request
   (smoke, no GPU) ran on Dec 7 at 23:20 UTC. `modal run` stopped after about one second with
   "Token ID is malformed". Nothing ran on Modal. The repository secret `MODAL_TOKEN_ID` is
@@ -897,3 +907,69 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 - Worth knowing: GitHub warns that `actions/checkout@v4`, `actions/setup-go@v5` and
   `actions/setup-python@v5` target Node.js 20 and are being run on Node.js 24. They still work.
   Moving to newer major versions of the same three actions can be a later slice if wanted.
+
+## Dec 8, 2026: slice 13a (token shape check, flaky test fix, new smoke request)
+
+**Actions result of the last push**
+
+- Run 47943794638, workflow `test`, on `autopilot` at 95b0de6 (Dec 7 log): concluded success.
+- Run 47943794634, workflow `loadgen-mock`, on `autopilot` at 95b0de6: concluded success.
+- The Dec 7 `gpu-run` run 47943387003 was read and logged yesterday. Its ledger row is in
+  `results/SPEND.md`.
+
+**Slice 13a done (slice 13 was split, see PLAN.md, Dec 8 edit)**
+
+- `bench/gpu_run.py`: new `token_problems`, called before the budget check. It names, by variable
+  only, a token that is not set, empty, has a space or line break, lacks its prefix (`ak-` for the
+  id, `as-` for the secret), has nothing after the prefix, or looks swapped. The prefixes come
+  from the example in `modal/config.py` of modal 1.5.5, which also shows the client passes the
+  values on without stripping them. On a problem the request is refused (exit 1), nothing is
+  launched, no ledger row is written, and the run record lists the problems. A dry run skips the
+  check and says so. Commit d0cf3ef.
+- `tests/test_mock_batch.py`: the racy test now waits for the mock's in-flight count to drop
+  between requests. The cause: the mock counts a request out after its last byte is sent, so the
+  client can get its answer first. PLAN.md slice 16 gained a note on this.
+- PLAN.md: slice 13 split into 13a (today) and 13b (repeats in the matrix, the Modal app and the
+  driver, then request r01). One slice added, end date now Jan 2, 2027.
+- Pushed `runs/requests/2026-12-08-smoke.json` (kind `smoke`, limit 30 minutes) in commit
+  ed6792c, after `test` and `loadgen-mock` on d0cf3ef concluded success (runs 48186279858 and
+  48186279928). The local budget check said go: estimate and worst case 0.2222 dollars, ledger
+  total 0.2222 dollars.
+
+**The GPU workflow result (read in this run, it finished in under a minute)**
+
+- Run 48186749756, workflow `gpu-run`, on `autopilot` at ed6792c: concluded failure, as expected
+  for a refusal (the driver exits 1). Started 23:26:47 UTC, ended 23:27:19 UTC.
+- Every setup step passed. The driver step refused the request at the token check: "MODAL_TOKEN_ID
+  does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never
+  called. See the notice at the top.
+- The commit step pushed commit d4ac90d with the run record `results/runs/2026-12-08-smoke.json`
+  only. No ledger row, so `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on ed6792c: concluded success (runs 48186749737 and 48186749744).
+
+**Tests**
+
+- Test first: with the new tests and the `env` argument in the test helper, 39 tests in
+  `tests/test_gpu_run.py` failed before the driver change (17 passed). After it: 56 passed.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 381 passed, 8 skipped, four runs; 382
+  passed, 8 skipped with the new request file (one more parametrized case).
+- `uv run pytest -q` (Python 3.13.18): 381 passed, 8 skipped, three runs. The fixed test passed 30
+  runs in a row on its own, and `tests/test_mock_batch.py` passed 10 runs in a row.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 27 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it: `test` and `loadgen-mock` on d0cf3ef and ed6792c concluded success.
+- Small note: commit d0cf3ef carries the author name "Armaan Waels autopilot" with the same
+  noreply address the other autopilot commits use. It was not rewritten (no force push). Later
+  commits use the usual name.
+
+**Next slice**
+
+- Slice 13b: `--repeats N` in `matrix.py`, the repeats loop and `results/repeats/rNN/` in
+  `modal_app.py`, and the `repeats` command in the driver. If the secrets are still wrong, the day's
+  request is another smoke request, not r01.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). See the
+  notice at the top. This is the one thing blocking GPU runs.
