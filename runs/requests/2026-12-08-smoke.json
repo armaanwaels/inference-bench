@@ -1,0 +1,5 @@
+{
+  "kind": "smoke",
+  "question": "With the token shape check in the driver, are the Modal secrets usable now, and do the images build and pass their CPU checks, with no GPU?",
+  "limit_minutes": 30
+}
