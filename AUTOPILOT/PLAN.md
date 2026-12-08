@@ -6,9 +6,10 @@ revision is described in "What changed in the Nov 26 revision" at the end of thi
 Smaller edits made by later slices are listed in "Edits after the Nov 26 revision", also at the
 end.
 
-One slice per daily run. Slice 1 was done on Nov 26, 2026. With no lost days slice N lands on
-Nov 25 plus N days, so slice 37 lands on Jan 1, 2027, inside the allowed window (not before
-Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
+One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
+(13a and 13b), so from slice 13b on, slice N lands on Nov 26 plus N days, and slice 37 lands on
+Jan 2, 2027, inside the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every
+lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -122,7 +123,7 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | Request | Pushed with slice | What it answers | Estimate |
 |---|---|---|---|
 | smoke | 12 | Does the workflow build, reach Modal, commit files and write the ledger | no GPU, about a cent of CPU |
-| repeats r01 | 13 | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
+| repeats r01 | 13b | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
 | repeats r02, r03, r04, r05 | 14, 16, 17, 18 | More passes for the intervals, one pass per request | 0.55 dollars each |
 | correctness, vLLM | 22 | Does output change with batch size, in default and batch-invariant mode, on the pin and on one current release | set in slice 20, at most 1.24 dollars a request |
 | correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on one current release | set in slice 20, at most 1.24 dollars a request |
@@ -306,16 +307,22 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 
 ### Part C: first repeated run (goal 1)
 
-- [ ] **13. Repeats in the matrix and the Modal app. Request: repeats r01.** `--repeats N` in
+- [x] **13a. Token shape check, flaky test fix, smoke request.** Done Dec 8, 2026 (split from
+  slice 13 under rule 9). The driver checks, before the budget check, that `MODAL_TOKEN_ID` and
+  `MODAL_TOKEN_SECRET` are set and have the shape Modal uses (`ak-` and `as-`, no spaces or line
+  breaks), without printing them. A request that fails this is refused with no ledger row and a
+  run record that names the problem by variable only, because nothing can launch (Dec 7 smoke
+  run). A dry run skips the check and says so. The race in
+  `test_requests_one_at_a_time_are_never_in_flight_together` is fixed by waiting for the mock's
+  in-flight count between requests. A new smoke request is pushed after the code push is green.
+- [ ] **13b. Repeats in the matrix and the Modal app. Request: repeats r01.** `--repeats N` in
   `matrix.py` with the cost estimate scaled, and a loop in `modal_app.py` that writes each repeat
   to `results/repeats/rNN/` and pulls nested directories back. The run driver learns the
-  `repeats` command (it refuses that kind until then, see the Dec 5 edit). The driver also checks,
-  before the budget check, that `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` are set and have the
-  shape Modal uses (`ak-` and `as-`), without printing them. A request that fails this is
-  refused with no ledger row, because nothing can launch (Dec 7 smoke run). The request r01 is
-  pushed only after a smoke request has succeeded; until then slice 13 does its code part only. Per-request records of repeats are
-  kept (the ignore rule only covers the top level of `results/`). Test: estimate, directory
-  names, argument lists. The request is one pass of the 21 cells.
+  `repeats` command (it refuses that kind until then, see the Dec 5 edit). The request r01 is
+  pushed only after a smoke request has succeeded; until then slice 13b does its code part, and
+  that day's request is a new smoke request if the last one did not succeed. Per-request records
+  of repeats are kept (the ignore rule only covers the top level of `results/`). Test: estimate,
+  directory names, argument lists. The request is one pass of the 21 cells.
 
 ### Part D: correctness suite (goal 2)
 
@@ -336,7 +343,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   and 54487 the tokens matched while the logprobs did not (slice 9). Token hashes stay the
   pass or fail test; the largest logprob gap is reported next to them.
   Define the result file format. Test against the mock: every prompt has a record, and a failed
-  request is recorded as a failure, never as a match.
+  request is recorded as a failure, never as a match. The mock counts a request out of "in
+  flight" only after its last byte is sent (Dec 8 edit), so a test that sends one request at a
+  time to a mock with an in-flight fault waits for `in_flight == 0` between requests.
 - [ ] **17. Conditions and comparison. Request: repeats r04.** Run the same prompts at batch sizes
   1, 4 and 16 and at 1, 8 and 32 requests in flight. Compare every output with the reference.
   Report mismatches per condition with the first differing position. Test: the clean mock gives
@@ -522,3 +531,10 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   requests (r01 onward) start only after that. No slice was added or removed. Code slices go on
   as planned; only the requests wait, so the end date moves only if the fix takes long enough
   that the planned requests no longer fit before slice 36.
+- **Dec 8, 2026 (slice 13a).** Slice 13 was too big for one review, so it was split (rule 9).
+  Slice 13a: the token shape check in the driver, the fix of the racy mock test, and one new
+  smoke request. Slice 13b keeps the repeats work and request r01. On a day when 13b's request
+  cannot be r01 (no smoke request has succeeded yet), it pushes a new smoke request instead. The
+  flaky test showed that the mock counts a request out of "in flight" after its last byte is sent,
+  so a client can get its answer a moment before the count drops; slice 16 gained a note on that.
+  One slice was added, and the end date moved from Jan 1 to Jan 2, 2027.

@@ -8,9 +8,13 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
    paths under `runs/requests/`. Exactly one file must be added. A push that adds none or several,
    or that edits or deletes a request file, is refused.
 2. Parse the request and build the Modal command for its kind. Only `smoke` is wired so far.
-   `repeats` is refused until the Modal app writes repeats to their own directory (plan slice 13),
+   `repeats` is refused until the Modal app writes repeats to their own directory (plan slice 13b),
    because today it would overwrite the one-run-per-cell files in `results/`.
-3. Run the budget check of `bench/gpu_request.py` against `results/SPEND.md`. On abort, nothing
+3. Check that MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set and have the shape Modal uses (an id
+   starts with "ak-", a secret with "as-", no spaces or line breaks). Problems are named by
+   variable only, never with a value. On a problem nothing is launched, no ledger row is written,
+   and the run record says what is wrong. A dry run skips this check and says so.
+3b. Run the budget check of `bench/gpu_request.py` against `results/SPEND.md`. On abort, nothing
    is launched and no ledger row is written.
 4. Run the command with the request's time limit. At the limit the client gets SIGINT, then
    SIGKILL after a grace period. `modal run` stops its app when the client exits, and no command
@@ -21,8 +25,8 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
 6. Write `results/runs/<request>.json` with the decision, the command, the outcome, the cost and
    the last lines of output, with Modal token values removed. The next day's cloud run reads it.
 
-Exit codes: 0 the run succeeded, 1 refused by the budget check, 2 bad input, 3 the run failed or
-timed out. `--dry-run` stops after step 3 and prints the decision and the command.
+Exit codes: 0 the run succeeded, 1 refused by the token check or the budget check, 2 bad input, 3 the run failed or
+timed out. `--dry-run` stops after step 3b and prints the decision and the command.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -51,6 +56,10 @@ TAIL_LINES = 60
 GRACE_SECONDS = 60
 NO_BASE = re.compile(r"^0+$")
 SECRET_ENV = ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+# The prefix of each variable, from the example in the docstring of modal/config.py (modal 1.5.5):
+# token_id = "ak-12345...", token_secret = "as-12345...". The client passes the values on as they
+# are, without stripping, so a pasted line break reaches Modal.
+TOKEN_PREFIX = {"MODAL_TOKEN_ID": "ak-", "MODAL_TOKEN_SECRET": "as-"}
 # Modal token ids start with "ak-" and secrets with "as-". Removed from output even if the
 # environment values are not known to this process.
 TOKEN_SHAPE = re.compile(r"\b(?:ak|as)-[A-Za-z0-9]{8,}")
@@ -120,6 +129,32 @@ def command(req: gpu_request.Request) -> list[str]:
     return list(COMMANDS[req.kind])
 
 
+def token_problems(env: Mapping[str, str]) -> list[str]:
+    """What is wrong with the two Modal token variables, by name only.
+
+    Never puts a value, a part of a value or a length into the text, because the text goes into
+    the run record that is committed to the repository.
+    """
+    problems = []
+    for name, prefix in TOKEN_PREFIX.items():
+        value = env.get(name)
+        if value is None:
+            problems.append(f"{name} is not set")
+        elif value == "":
+            problems.append(f"{name} is empty")
+        elif any(ch.isspace() for ch in value):
+            problems.append(f"{name} has a space or line break in it, at the ends or inside")
+        elif not value.startswith(prefix):
+            other = next(p for n, p in TOKEN_PREFIX.items() if n != name)
+            if value.startswith(other):
+                problems.append(f"{name} starts with {other}, so the id and the secret look swapped")
+            else:
+                problems.append(f"{name} does not start with {prefix}")
+        elif value == prefix:
+            problems.append(f"{name} has nothing after {prefix}")
+    return problems
+
+
 def real_runner(argv: list[str], *, cwd: Path, timeout_s: int) -> RunResult:
     """Run argv, stopping it at timeout_s: SIGINT to its process group, then SIGKILL."""
     started = time.monotonic()
@@ -165,8 +200,19 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
 
 
-def run_request(path: Path, *, root: Path, today: str, runner=real_runner, dry_run: bool = False) -> Outcome:
-    """Steps 2 to 6 for one request file. Pure apart from the runner and the files under root."""
+def run_request(
+    path: Path,
+    *,
+    root: Path,
+    today: str,
+    runner=real_runner,
+    dry_run: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> Outcome:
+    """Steps 2 to 6 for one request file. Pure apart from the runner, the files under root and env.
+
+    env is where the token check looks (step 3). None means the process environment.
+    """
     root = Path(root)
     path = Path(path)
     try:
@@ -175,13 +221,30 @@ def run_request(path: Path, *, root: Path, today: str, runner=real_runner, dry_r
     except (gpu_request.RequestError, DriverError, OSError) as err:
         return Outcome(2, "invalid", str(err), None, None)
 
-    decision = gpu_request.check(path, today=today, ledger=root / LEDGER, requests_dir=path.parent)
-    base = {
+    identity = {
         "request": req.name,
         "kind": req.kind,
         "question": req.question,
         "limit_minutes": req.limit_minutes,
         "gpu": req.gpu,
+    }
+    if not dry_run:
+        problems = token_problems(os.environ if env is None else env)
+        if problems:
+            record = {
+                **identity,
+                "decision": ["token check: refused, nothing was launched and no ledger row was written"],
+                "reasons": problems,
+                "outcome": "refused",
+                "argv": None,
+                "checked_at": _now(),
+            }
+            _write_record(root, req.name, record)
+            return Outcome(1, "refused", "; ".join(problems), None, None)
+
+    decision = gpu_request.check(path, today=today, ledger=root / LEDGER, requests_dir=path.parent)
+    base = {
+        **identity,
         "decision": gpu_request.describe(decision).splitlines(),
         "reasons": list(decision.reasons),
     }
@@ -190,7 +253,8 @@ def run_request(path: Path, *, root: Path, today: str, runner=real_runner, dry_r
             _write_record(root, req.name, {**base, "outcome": "refused", "argv": None, "checked_at": _now()})
         return Outcome(1, "refused", "; ".join(decision.reasons), None, None)
     if dry_run:
-        return Outcome(0, "dry-run", gpu_request.describe(decision), argv, None)
+        described = gpu_request.describe(decision) + "\ntoken check skipped in a dry run"
+        return Outcome(0, "dry-run", described, argv, None)
 
     started_at = _now()
     result: RunResult | None = None

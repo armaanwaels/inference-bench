@@ -276,8 +276,12 @@ def wait_for(condition, timeout=5.0):
 
 def test_requests_one_at_a_time_are_never_in_flight_together():
     with scripted({"batch_fault": {"from_position": 0, "in_flight_above": 1}}) as running:
-        answers = [texts(ok(running, prompt=PROMPTS[0]))[0] for _ in range(5)]
-        assert running.in_flight == 0
+        answers = []
+        for _ in range(5):
+            answers.append(texts(ok(running, prompt=PROMPTS[0]))[0])
+            # The server counts a request out after its last byte is sent, so the client can get
+            # its answer a moment before that. Wait for the count, so the next request is alone.
+            wait_for(lambda: running.in_flight == 0)
     assert len(set(answers)) == 1
 
 

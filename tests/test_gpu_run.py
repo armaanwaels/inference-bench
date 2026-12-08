@@ -65,8 +65,12 @@ def add_request(root: Path, name: str, body) -> Path:
     return path
 
 
-def run(root, path, runner, today=TODAY):
-    return gpu_run.run_request(path, root=root, today=today, runner=runner)
+# Fixture values with the shape Modal uses (ids start with "ak-", secrets with "as-"). Not tokens.
+GOOD_ENV = {"MODAL_TOKEN_ID": "ak-fixtureIdValue1234", "MODAL_TOKEN_SECRET": "as-fixtureSecretValue5678"}
+
+
+def run(root, path, runner, today=TODAY, env=None):
+    return gpu_run.run_request(path, root=root, today=today, runner=runner, env=GOOD_ENV if env is None else env)
 
 
 # Which request the push added
@@ -141,7 +145,7 @@ def test_no_command_ever_detaches_the_app():
 
 
 def test_repeats_is_refused_until_the_modal_app_writes_repeats_to_their_own_directory(repo):
-    """Until slice 13, a repeats run would overwrite the one-run-per-cell files in results/."""
+    """Until slice 13b, a repeats run would overwrite the one-run-per-cell files in results/."""
     path = add_request(repo, f"{TODAY}-r01", REPEATS)
     runner = FakeRunner()
     outcome = run(repo, path, runner)
@@ -149,6 +153,93 @@ def test_repeats_is_refused_until_the_modal_app_writes_repeats_to_their_own_dire
     assert "not wired" in outcome.reason
     assert runner.calls == []
     assert spend.read(repo / "results" / "SPEND.md") == []
+
+
+# The Modal token check before the budget check (slice 13a, after the Dec 7 smoke run)
+
+# Fixture values only. Each one is wrong in the way its id says.
+BAD_TOKENS = {
+    "id-missing": ({"MODAL_TOKEN_SECRET": GOOD_ENV["MODAL_TOKEN_SECRET"]}, "MODAL_TOKEN_ID is not set"),
+    "secret-missing": ({"MODAL_TOKEN_ID": GOOD_ENV["MODAL_TOKEN_ID"]}, "MODAL_TOKEN_SECRET is not set"),
+    "id-empty": ({**GOOD_ENV, "MODAL_TOKEN_ID": ""}, "MODAL_TOKEN_ID is empty"),
+    "id-trailing-newline": ({**GOOD_ENV, "MODAL_TOKEN_ID": "ak-fixtureIdValue1234\n"}, "space or line break"),
+    "secret-leading-space": ({**GOOD_ENV, "MODAL_TOKEN_SECRET": " as-fixtureSecret5678"}, "space or line break"),
+    "id-space-inside": ({**GOOD_ENV, "MODAL_TOKEN_ID": "ak-fixture Id1234"}, "space or line break"),
+    "id-wrong-prefix": ({**GOOD_ENV, "MODAL_TOKEN_ID": "fixture-id-value-1234"}, "does not start with ak-"),
+    "id-prefix-only": ({**GOOD_ENV, "MODAL_TOKEN_ID": "ak-"}, "nothing after ak-"),
+    "swapped": (
+        {"MODAL_TOKEN_ID": GOOD_ENV["MODAL_TOKEN_SECRET"], "MODAL_TOKEN_SECRET": GOOD_ENV["MODAL_TOKEN_ID"]},
+        "swapped",
+    ),
+}
+
+
+def test_well_shaped_tokens_have_no_problems():
+    assert gpu_run.token_problems(GOOD_ENV) == []
+
+
+@pytest.mark.parametrize("case", sorted(BAD_TOKENS), ids=str)
+def test_each_bad_token_shape_is_named(case):
+    env, words = BAD_TOKENS[case]
+    problems = gpu_run.token_problems(env)
+    assert problems and any(words in p for p in problems), problems
+
+
+@pytest.mark.parametrize("case", sorted(BAD_TOKENS), ids=str)
+def test_a_problem_never_holds_the_token_value(case):
+    env, _ = BAD_TOKENS[case]
+    text = " ".join(gpu_run.token_problems(env))
+    for value in env.values():
+        body = value.strip()
+        if len(body) > 3:
+            assert body not in text
+            assert body[3:] not in text
+
+
+@pytest.mark.parametrize("case", ["id-missing", "id-trailing-newline", "swapped"])
+def test_a_request_with_bad_tokens_is_refused_with_no_launch_and_no_ledger_row(repo, case):
+    env, words = BAD_TOKENS[case]
+    path = add_request(repo, f"{TODAY}-smoke", SMOKE)
+    runner = FakeRunner()
+    outcome = run(repo, path, runner, env=env)
+    assert outcome.exit_code == 1
+    assert outcome.outcome == "refused"
+    assert words in outcome.reason
+    assert runner.calls == []
+    assert spend.read(repo / "results" / "SPEND.md") == []
+    record = json.loads((repo / "results" / "runs" / f"{TODAY}-smoke.json").read_text(encoding="utf-8"))
+    assert record["outcome"] == "refused"
+    assert record["argv"] is None
+    assert any(words in r for r in record["reasons"])
+    text = json.dumps(record)
+    for value in env.values():
+        assert value.strip()[3:] not in text
+
+
+def test_the_token_check_comes_before_the_budget_check(repo):
+    """A bad token and an over-cap limit: the token problem is what the record names."""
+    path = add_request(repo, f"{TODAY}-smoke", {**SMOKE, "limit_minutes": 61})
+    outcome = run(repo, path, FakeRunner(), env={})
+    assert outcome.exit_code == 1
+    assert "MODAL_TOKEN_ID is not set" in outcome.reason
+    assert "above the cap" not in outcome.reason
+
+
+def test_a_dry_run_skips_the_token_check_and_says_so(repo):
+    path = add_request(repo, f"{TODAY}-smoke", SMOKE)
+    outcome = gpu_run.run_request(path, root=repo, today=TODAY, dry_run=True, env={})
+    assert outcome.exit_code == 0, outcome.reason
+    assert "token check skipped" in outcome.reason
+
+
+def test_the_token_check_reads_the_process_environment_by_default(repo, monkeypatch):
+    for name in gpu_run.SECRET_ENV:
+        monkeypatch.delenv(name, raising=False)
+    path = add_request(repo, f"{TODAY}-smoke", SMOKE)
+    runner = FakeRunner()
+    outcome = gpu_run.run_request(path, root=repo, today=TODAY, runner=runner)
+    assert outcome.exit_code == 1
+    assert runner.calls == []
 
 
 # Budget check before launch
@@ -271,15 +362,16 @@ def test_a_refused_request_writes_a_record_and_no_ledger_row(repo):
 
 
 def test_the_output_tail_never_holds_a_modal_token(repo, monkeypatch):
-    monkeypatch.setenv("MODAL_TOKEN_ID", "fixture-id-value-1234")
-    monkeypatch.setenv("MODAL_TOKEN_SECRET", "fixture-secret-value-5678")
+    monkeypatch.setenv("MODAL_TOKEN_ID", GOOD_ENV["MODAL_TOKEN_ID"])
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", GOOD_ENV["MODAL_TOKEN_SECRET"])
     noisy = (
-        "id fixture-id-value-1234\nsecret fixture-secret-value-5678\nshape ak-abcdefgh12345678 as-zyxwvuts98765432\n"
+        f"id {GOOD_ENV['MODAL_TOKEN_ID']}\nsecret {GOOD_ENV['MODAL_TOKEN_SECRET']}\n"
+        "shape ak-abcdefgh12345678 as-zyxwvuts98765432\n"
     )
     path = add_request(repo, f"{TODAY}-smoke", SMOKE)
     run(repo, path, FakeRunner(gpu_run.RunResult(returncode=0, seconds=60.0, timed_out=False, output=noisy)))
     text = (repo / "results" / "runs" / f"{TODAY}-smoke.json").read_text(encoding="utf-8")
-    for secret in ("fixture-id-value-1234", "fixture-secret-value-5678", "ak-abcdefgh", "as-zyxwvuts"):
+    for secret in ("fixtureIdValue1234", "fixtureSecretValue5678", "ak-abcdefgh", "as-zyxwvuts"):
         assert secret not in text
 
 
