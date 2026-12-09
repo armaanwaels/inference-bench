@@ -7,9 +7,11 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
 1. Find the request file the push added: `git diff --name-status --no-renames BEFORE AFTER`,
    paths under `runs/requests/`. Exactly one file must be added. A push that adds none or several,
    or that edits or deletes a request file, is refused.
-2. Parse the request and build the Modal command for its kind. Only `smoke` is wired so far.
-   `repeats` is refused until the Modal app writes repeats to their own directory (plan slice 13b),
-   because today it would overwrite the one-run-per-cell files in `results/`.
+2. Parse the request and build the Modal command for its kind: `smoke` runs the `smoke` entry
+   point; `repeats` runs the `repeats` entry point with the request's selection and passes,
+   numbered from one above the highest `results/repeats/rNN/` on disk, so a pass is never written
+   twice. The Modal app writes repeats only under `results/repeats/`, never to the
+   one-run-per-cell files at the top of `results/`.
 3. Check that MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set and have the shape Modal uses (an id
    starts with "ak-", a secret with "as-", no spaces or line breaks). Problems are named by
    variable only, never with a value. On a problem nothing is launched, no ledger row is written,
@@ -46,6 +48,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import gpu_request
+import matrix
 import spend
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,7 +67,12 @@ TOKEN_PREFIX = {"MODAL_TOKEN_ID": "ak-", "MODAL_TOKEN_SECRET": "as-"}
 # environment values are not known to this process.
 TOKEN_SHAPE = re.compile(r"\b(?:ak|as)-[A-Za-z0-9]{8,}")
 
-COMMANDS = {"smoke": ["modal", "run", "bench/modal_app.py::smoke"]}
+COMMANDS = {
+    "smoke": ["modal", "run", "bench/modal_app.py::smoke"],
+    "repeats": ["modal", "run", "bench/modal_app.py::repeats", "--confirm"],
+}
+REPEATS_DIR = Path("results") / "repeats"
+REPEAT_DIR_NAME = re.compile(r"^r(\d{2})$")
 
 
 class DriverError(Exception):
@@ -123,10 +131,40 @@ def changed_files(root: Path, before: str, after: str) -> str:
     return done.stdout
 
 
-def command(req: gpu_request.Request) -> list[str]:
+def next_repeat(root: Path) -> int:
+    """One above the highest results/repeats/rNN/ on disk, or 1. Gaps are never filled."""
+    directory = Path(root) / REPEATS_DIR
+    if not directory.is_dir():
+        return 1
+    found = [int(m.group(1)) for p in directory.iterdir() if p.is_dir() and (m := REPEAT_DIR_NAME.match(p.name))]
+    return max(found, default=0) + 1
+
+
+def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
     if req.kind not in COMMANDS:
         raise DriverError(f"kind {req.kind} is not wired to the Modal app yet")
-    return list(COMMANDS[req.kind])
+    argv = list(COMMANDS[req.kind])
+    if req.kind == "repeats":
+        last = first_repeat + req.repeats - 1
+        if first_repeat < 1 or last > matrix.MAX_REPEAT_INDEX:
+            raise DriverError(f"passes {first_repeat} to {last} fall outside r01 to r{matrix.MAX_REPEAT_INDEX:02d}")
+
+        def joined(values) -> str:
+            return ",".join(str(v) for v in sorted(set(values)))
+
+        argv += [
+            "--engines",
+            joined(c.engine for c in req.cells),
+            "--cache",
+            joined("on" if c.prefix_caching else "off" for c in req.cells),
+            "--concurrency",
+            joined(c.concurrency for c in req.cells),
+            "--passes",
+            str(req.repeats),
+            "--first",
+            str(first_repeat),
+        ]
+    return argv
 
 
 def token_problems(env: Mapping[str, str]) -> list[str]:
@@ -217,7 +255,7 @@ def run_request(
     path = Path(path)
     try:
         req = gpu_request.parse(path)
-        argv = command(req)
+        argv = command(req, next_repeat(root) if req.kind == "repeats" else 1)
     except (gpu_request.RequestError, DriverError, OSError) as err:
         return Outcome(2, "invalid", str(err), None, None)
 

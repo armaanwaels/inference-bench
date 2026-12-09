@@ -22,8 +22,8 @@ in UTC. The file holds one JSON object:
 
 The estimate:
 
-- "repeats": `matrix.estimate` of the selected cells, times the number of passes, priced at the
-  whole container rate the ledger uses (`spend.usd_per_second`).
+- "repeats": `matrix.estimate` of the selected cells for the number of passes (each pass starts
+  its engines again), priced at the whole container rate the ledger uses (`spend.usd_per_second`).
 - "smoke": `matrix.py` has no time model for it, so the estimate is the time limit itself.
 - The worst case is the full time limit charged the way the ledger charges a run whose outcome
   is unknown.
@@ -203,7 +203,7 @@ def parse(path: Path) -> Request:
 def _estimate_seconds(req: Request) -> Decimal:
     if req.kind == "smoke":
         return Decimal(req.limit_minutes * 60)
-    return Decimal(str(matrix.estimate(list(req.cells))["total_seconds"])) * req.repeats
+    return Decimal(str(matrix.estimate(list(req.cells), repeats=req.repeats)["total_seconds"]))
 
 
 def decide(

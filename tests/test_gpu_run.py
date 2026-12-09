@@ -144,13 +144,90 @@ def test_no_command_ever_detaches_the_app():
     assert "--detach" not in argv and "-d" not in argv
 
 
-def test_repeats_is_refused_until_the_modal_app_writes_repeats_to_their_own_directory(repo):
-    """Until slice 13b, a repeats run would overwrite the one-run-per-cell files in results/."""
-    path = add_request(repo, f"{TODAY}-r01", REPEATS)
+def repeats_request(selection, repeats=1):
+    cells = gpu_request._selection(selection)
+    return gpu_request.Request(f"{TODAY}-r01", TODAY, "repeats", "q", 45, "L4", cells, repeats)
+
+
+def test_repeats_command_runs_the_repeats_entry_point_with_the_selection():
+    req = repeats_request({"engines": ["vllm"], "cache": ["on"], "concurrency": [1]}, repeats=2)
+    assert gpu_run.command(req, first_repeat=3) == [
+        "modal",
+        "run",
+        "bench/modal_app.py::repeats",
+        "--confirm",
+        "--engines",
+        "vllm",
+        "--cache",
+        "on",
+        "--concurrency",
+        "1",
+        "--passes",
+        "2",
+        "--first",
+        "3",
+    ]
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {},
+        {"engines": ["vllm"]},
+        {"engines": ["vllm", "sglang"], "cache": ["off"]},
+        {"engines": ["sglang"], "concurrency": [8, 32]},
+        {"cache": ["on"], "concurrency": [1]},
+    ],
+)
+def test_the_repeats_command_selects_exactly_the_cells_of_the_request(selection):
+    """The Modal app filters with matrix.select; the options must give back the request's cells."""
+    req = repeats_request(selection)
+    argv = gpu_run.command(req, first_repeat=1)
+    opts = dict(zip(argv[4::2], argv[5::2], strict=False))
+    cells = matrix.select(
+        set(opts["--engines"].split(",")),
+        set(opts["--cache"].split(",")),
+        {int(c) for c in opts["--concurrency"].split(",")},
+    )
+    assert tuple(cells) == req.cells
+
+
+def test_the_repeats_command_never_detaches_the_app():
+    argv = gpu_run.command(repeats_request({}), first_repeat=1)
+    assert "--detach" not in argv and "-d" not in argv
+
+
+@pytest.mark.parametrize(
+    ("dirs", "expected"),
+    [([], 1), (["r01"], 2), (["r01", "r02"], 3), (["r01", "r03"], 4), (["r01", "notes", "r1", "x02"], 2)],
+)
+def test_next_repeat_is_one_above_the_highest_pass_on_disk(tmp_path, dirs, expected):
+    for name in dirs:
+        (tmp_path / "results" / "repeats" / name).mkdir(parents=True)
+    assert gpu_run.next_repeat(tmp_path) == expected
+
+
+def test_a_repeats_request_runs_with_the_next_free_pass_number(repo):
+    (repo / "results" / "repeats" / "r01").mkdir(parents=True)
+    path = add_request(repo, f"{TODAY}-r02", REPEATS)
+    runner = FakeRunner()
+    outcome = run(repo, path, runner)
+    assert outcome.exit_code == 0, outcome.reason
+    argv = runner.calls[0]["argv"]
+    assert argv[:3] == ["modal", "run", "bench/modal_app.py::repeats"]
+    assert argv[argv.index("--first") + 1] == "2"
+    assert runner.calls[0]["timeout_s"] == REPEATS["limit_minutes"] * 60
+    rows = spend.read(repo / "results" / "SPEND.md")
+    assert [r.entry.request for r in rows] == [f"{TODAY}-r02"]
+    assert rows[0].entry.gpu == "L4"
+
+
+def test_a_repeats_request_past_r99_is_bad_input_and_never_launched(repo):
+    (repo / "results" / "repeats" / "r99").mkdir(parents=True)
+    path = add_request(repo, f"{TODAY}-r100", REPEATS)
     runner = FakeRunner()
     outcome = run(repo, path, runner)
     assert outcome.exit_code == 2
-    assert "not wired" in outcome.reason
     assert runner.calls == []
     assert spend.read(repo / "results" / "SPEND.md") == []
 

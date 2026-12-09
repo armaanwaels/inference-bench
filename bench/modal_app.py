@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import datetime
 import json
+import re
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import modal
+from modal.volume import FileEntryType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -16,19 +19,25 @@ from matrix import (  # noqa: E402
     DTYPE,
     FUNCTION_TIMEOUT_S,
     GPU,
+    MAX_REPEAT_INDEX,
     MAX_TOKENS,
     MODEL,
     SMOKE_TIMEOUT_S,
     WARMUP,
     Cell,
     estimate,
-    matrix,
+    repeat_name,
+    select,
 )
 
 MAX_MODEL_LEN = 4096
 GPU_MEMORY_FRACTION = 0.90
 PORT = 8000
 LOADGEN = "build/loadgen-linux-amd64"
+# Repeated passes are staged on the volume under a run id, then pulled to results/repeats/rNN/.
+# Never under results/ on the volume, so a repeats run cannot mix with the one-run-per-cell files.
+REMOTE_REPEATS = "repeats-staging"
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 vol = modal.Volume.from_name("inference-bench", create_if_missing=True)
 
@@ -231,8 +240,11 @@ def _warm_up(engine: str, prefix_caching: bool, commit: str) -> float:
     return time.time() - started
 
 
-def _run_cells(engine: str, prefix_caching: bool, cells: list[dict], commit: str) -> list[dict]:
-    out_dir = Path("/vol/results")
+def _run_cells(
+    engine: str, prefix_caching: bool, cells: list[dict], commit: str, out_subdir: str = "results"
+) -> list[dict]:
+    """Start the engine once, run the cells, write their files to /vol/<out_subdir>."""
+    out_dir = Path("/vol") / out_subdir
     out_dir.mkdir(parents=True, exist_ok=True)
     env = _environment(engine)
     flags = _server_command(engine, prefix_caching)
@@ -275,13 +287,13 @@ def _run_cells(engine: str, prefix_caching: bool, cells: list[dict], commit: str
 
 
 @app.function(image=vllm_image, gpu=GPU, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4, memory=32 * 1024)
-def run_vllm(cells: list[dict], prefix_caching: bool, commit: str) -> list[dict]:
-    return _run_cells("vllm", prefix_caching, cells, commit)
+def run_vllm(cells: list[dict], prefix_caching: bool, commit: str, out_subdir: str = "results") -> list[dict]:
+    return _run_cells("vllm", prefix_caching, cells, commit, out_subdir)
 
 
 @app.function(image=sglang_image, gpu=GPU, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4, memory=32 * 1024)
-def run_sglang(cells: list[dict], prefix_caching: bool, commit: str) -> list[dict]:
-    return _run_cells("sglang", prefix_caching, cells, commit)
+def run_sglang(cells: list[dict], prefix_caching: bool, commit: str, out_subdir: str = "results") -> list[dict]:
+    return _run_cells("sglang", prefix_caching, cells, commit, out_subdir)
 
 
 @app.function(image=cpu_image, timeout=SMOKE_TIMEOUT_S)
@@ -320,18 +332,127 @@ def _group(cells: list[Cell]) -> dict[tuple[str, bool], list[dict]]:
     return grouped
 
 
+def _selection(engines: str, cache: str, concurrency: str) -> tuple[set[str], set[str], set[int]]:
+    """The comma-separated options of the entry points, as the sets matrix.select takes."""
+    return (
+        {e.strip() for e in engines.split(",") if e.strip()},
+        {c.strip() for c in cache.split(",") if c.strip()},
+        {int(c) for c in concurrency.split(",") if c.strip()},
+    )
+
+
+def _commit() -> str:
+    return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def remote_repeat_dir(run_id: str, index: int) -> str:
+    """Where one pass of a repeats run is written on the volume."""
+    if not RUN_ID.match(run_id) or ".." in run_id:
+        raise ValueError(f"a run id must be letters, digits, dots, dashes or underscores, got {run_id!r}")
+    return f"{REMOTE_REPEATS}/{run_id}/{repeat_name(index)}"
+
+
+def local_repeat_dir(results: Path, index: int) -> Path:
+    return Path(results) / "repeats" / repeat_name(index)
+
+
+def repeat_indices(results: Path, *, first: int, passes: int) -> list[int]:
+    """Pass numbers first .. first+passes-1. Refuses a pass that already exists locally."""
+    if isinstance(passes, bool) or not isinstance(passes, int) or passes < 1:
+        raise ValueError(f"passes must be a whole number above zero, got {passes!r}")
+    indices = list(range(first, first + passes))
+    if indices[0] < 1 or indices[-1] > MAX_REPEAT_INDEX:
+        raise ValueError(f"passes {indices[0]} to {indices[-1]} fall outside r01 to r{MAX_REPEAT_INDEX}")
+    taken = [repeat_name(i) for i in indices if local_repeat_dir(results, i).exists()]
+    if taken:
+        raise SystemExit(f"refusing to overwrite results/repeats/{', '.join(taken)}")
+    return indices
+
+
+def pull_targets(entries: list[tuple[str, bool]], remote_dir: str, local_dir: Path) -> list[tuple[str, Path]]:
+    """Map the files of one pass on the volume to local paths.
+
+    entries are (path, is_file) as the volume lists them. A path may be the bare file name or the
+    path from the volume root, with or without a leading slash. Directories are skipped. A file
+    outside remote_dir, or in a directory below it, is refused, and so is a pass with no files.
+    """
+    targets = []
+    for path, is_file in entries:
+        if not is_file:
+            continue
+        posix = PurePosixPath(path.lstrip("/"))
+        name = posix.name
+        if name in ("", ".", "..") or str(posix) not in (name, f"{remote_dir}/{name}"):
+            raise ValueError(f"{path} is not a file directly in {remote_dir}")
+        targets.append((f"{remote_dir}/{name}", Path(local_dir) / name))
+    if not targets:
+        raise ValueError(f"{remote_dir} holds no files, so the pass wrote nothing")
+    return targets
+
+
+def _pull_pass(remote_dir: str, local_dir: Path) -> int:
+    entries = [(e.path, e.type == FileEntryType.FILE) for e in vol.listdir(remote_dir)]
+    targets = pull_targets(entries, remote_dir, local_dir)
+    local_dir.mkdir(parents=True, exist_ok=False)
+    for remote, local in targets:
+        local.write_bytes(b"".join(vol.read_file(remote)))
+    return len(targets)
+
+
+@app.local_entrypoint()
+def repeats(
+    confirm: bool = False,
+    engines: str = "vllm,sglang",
+    cache: str = "on,off",
+    concurrency: str = "",
+    passes: int = 1,
+    first: int = 1,
+) -> None:
+    """Run the selected cells `passes` times, pass N to results/repeats/rNN/. Never touches results/*.json.
+
+    Each pass starts its engines again, so the passes are independent runs. A pass is pulled back
+    as soon as it finishes, so a later failure keeps the passes that completed.
+    """
+    cells = select(*_selection(engines, cache, concurrency))
+    if not cells:
+        raise SystemExit("the selection matches no cells")
+    results = Path("results")
+    indices = repeat_indices(results, first=first, passes=passes)
+    est = estimate(cells, repeats=passes)
+    print(
+        f"{len(cells)} cells x {passes} pass(es) on one {GPU} into results/repeats/"
+        f"{repeat_name(indices[0])}..{repeat_name(indices[-1])}, about {est['total_seconds'] / 60:.1f}"
+        f" GPU-minutes, estimated ${est['total_usd']:.2f}"
+    )
+    if not confirm:
+        print("Nothing was launched. Re-run with --confirm to spend money.")
+        return
+    if not Path(LOADGEN).exists():
+        raise SystemExit(f"{LOADGEN} is missing; run `make loadgen` first")
+
+    commit = _commit()
+    run_id = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ") + f"-{commit or 'nocommit'}"
+    download.remote()
+    started = time.time()
+    for index in indices:
+        remote_dir = remote_repeat_dir(run_id, index)
+        for (engine, prefix_caching), group in _group(cells).items():
+            fn = run_vllm if engine == "vllm" else run_sglang
+            print(f"== {repeat_name(index)} {engine} (prefix caching {'on' if prefix_caching else 'off'})", flush=True)
+            for summary in fn.remote(group, prefix_caching, commit, remote_dir):
+                print(
+                    f"   {summary['bucket']:<6} c={summary['concurrency']:<3}"
+                    f" {summary['output_tokens_per_s']:.1f} tok/s",
+                    flush=True,
+                )
+        count = _pull_pass(remote_dir, local_repeat_dir(results, index))
+        print(f"pulled {count} files into results/repeats/{repeat_name(index)}", flush=True)
+    print(f"{len(indices)} pass(es) in {(time.time() - started) / 60:.1f} min")
+
+
 @app.local_entrypoint()
 def main(confirm: bool = False, engines: str = "vllm,sglang", cache: str = "on,off", concurrency: str = "") -> None:
-    wanted = {e.strip() for e in engines.split(",") if e.strip()}
-    variants = {c.strip() for c in cache.split(",") if c.strip()}
-    levels = {int(c) for c in concurrency.split(",") if c.strip()}
-    cells = [
-        c
-        for c in matrix()
-        if c.engine in wanted
-        and ("on" if c.prefix_caching else "off") in variants
-        and (not levels or c.concurrency in levels)
-    ]
+    cells = select(*_selection(engines, cache, concurrency))
     est = estimate(cells)
     print(
         f"{len(cells)} cells on one {GPU}, about {est['total_seconds'] / 60:.1f} GPU-minutes,"
@@ -343,7 +464,7 @@ def main(confirm: bool = False, engines: str = "vllm,sglang", cache: str = "on,o
     if not Path(LOADGEN).exists():
         raise SystemExit(f"{LOADGEN} is missing; run `make loadgen` first")
 
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    commit = _commit()
     download.remote()
 
     started = time.time()

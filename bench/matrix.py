@@ -33,6 +33,9 @@ MAX_RUN_MINUTES = 60
 FUNCTION_TIMEOUT_S = MAX_RUN_MINUTES * 60
 SMOKE_TIMEOUT_S = 600
 
+# Repeated passes are written to results/repeats/r01/ to r99/, one directory per pass.
+MAX_REPEAT_INDEX = 99
+
 
 @dataclass(frozen=True)
 class Cell:
@@ -69,19 +72,45 @@ def matrix() -> list[Cell]:
     return cells
 
 
+def select(engines: set[str], cache: set[str], concurrency: set[int]) -> list[Cell]:
+    """The cells of the matrix with these engines, cache settings ("on", "off") and concurrency levels.
+
+    An empty concurrency set means every level. The Modal entry points and the GPU run driver both
+    select through here, so a request and the run it starts agree on the cells.
+    """
+    return [
+        c
+        for c in matrix()
+        if c.engine in engines
+        and ("on" if c.prefix_caching else "off") in cache
+        and (not concurrency or c.concurrency in concurrency)
+    ]
+
+
+def repeat_name(index: int) -> str:
+    """Directory name of one repeated pass: r01 to r99."""
+    if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_REPEAT_INDEX:
+        raise ValueError(f"a pass number must be a whole number from 1 to {MAX_REPEAT_INDEX}, got {index!r}")
+    return f"r{index:02d}"
+
+
 def engine_starts(cells: list[Cell]) -> int:
     """Each distinct engine configuration loads the model once."""
     return len({(c.engine, c.prefix_caching) for c in cells})
 
 
-def estimate(cells: list[Cell]) -> dict[str, float]:
-    bench_seconds = sum(c.estimated_seconds() for c in cells)
-    total_seconds = bench_seconds + engine_starts(cells) * ENGINE_START_SECONDS
+def estimate(cells: list[Cell], repeats: int = 1) -> dict[str, float]:
+    """Time and cost of `repeats` passes over the cells. Each pass starts its engines again."""
+    if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
+        raise ValueError(f"repeats must be a whole number above zero, got {repeats!r}")
+    bench_seconds = sum(c.estimated_seconds() for c in cells) * repeats
+    startup_seconds = engine_starts(cells) * ENGINE_START_SECONDS * repeats
+    total_seconds = bench_seconds + startup_seconds
     gpu = total_seconds * GPU_USD_PER_SECOND[GPU]
     cpu = total_seconds * (CONTAINER_CORES * CPU_USD_PER_CORE_SECOND + CONTAINER_GIB * MEM_USD_PER_GIB_SECOND)
     return {
         "bench_seconds": bench_seconds,
-        "startup_seconds": engine_starts(cells) * ENGINE_START_SECONDS,
+        "startup_seconds": startup_seconds,
         "total_seconds": total_seconds,
         "gpu_usd": gpu,
         "cpu_and_memory_usd": cpu,
@@ -92,23 +121,28 @@ def estimate(cells: list[Cell]) -> dict[str, float]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true", help="print the matrix as JSON")
+    ap.add_argument("--repeats", type=int, default=1, help="number of passes over the matrix (default 1)")
     args = ap.parse_args()
 
     cells = matrix()
-    est = estimate(cells)
+    try:
+        est = estimate(cells, repeats=args.repeats)
+    except ValueError as err:
+        ap.error(str(err))
     if args.json:
         import json
 
-        print(json.dumps({"cells": [c.__dict__ for c in cells], "estimate": est}, indent=2))
+        print(json.dumps({"cells": [c.__dict__ for c in cells], "repeats": args.repeats, "estimate": est}, indent=2))
         return
 
     print(f"model {MODEL}, dtype {DTYPE}, GPU {GPU}, max_tokens {MAX_TOKENS}, warmup {WARMUP}")
-    print(f"{len(cells)} cells, {engine_starts(cells)} engine starts\n")
+    passes = "1 pass" if args.repeats == 1 else f"{args.repeats} passes"
+    print(f"{len(cells)} cells, {engine_starts(cells)} engine starts per pass, {passes}\n")
     print(f"{'cell':<44} {'requests':>9} {'est. seconds':>13}")
     for c in cells:
         print(f"{c.label:<44} {c.requests:>9} {c.estimated_seconds():>13.0f}")
     print(
-        f"\nbenchmark {est['bench_seconds'] / 60:.1f} min + startup {est['startup_seconds'] / 60:.1f} min"
+        f"\n{passes}: benchmark {est['bench_seconds'] / 60:.1f} min + startup {est['startup_seconds'] / 60:.1f} min"
         f" = {est['total_seconds'] / 60:.1f} GPU-minutes"
     )
     print(
