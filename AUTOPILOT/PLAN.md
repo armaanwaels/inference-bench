@@ -315,7 +315,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   run). A dry run skips the check and says so. The race in
   `test_requests_one_at_a_time_are_never_in_flight_together` is fixed by waiting for the mock's
   in-flight count between requests. A new smoke request is pushed after the code push is green.
-- [ ] **13b. Repeats in the matrix and the Modal app. Request: repeats r01.** `--repeats N` in
+- [x] **13b. Repeats in the matrix and the Modal app. Request: repeats r01.** Code done Dec 9,
+  2026. Request r01 not pushed: the Dec 9 smoke request was refused at the token check again, so
+  r01 waits (see the Dec 9 edit). `--repeats N` in
   `matrix.py` with the cost estimate scaled, and a loop in `modal_app.py` that writes each repeat
   to `results/repeats/rNN/` and pulls nested directories back. The run driver learns the
   `repeats` command (it refuses that kind until then, see the Dec 5 edit). The request r01 is
@@ -538,3 +540,17 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   flaky test showed that the mock counts a request out of "in flight" after its last byte is sent,
   so a client can get its answer a moment before the count drops; slice 16 gained a note on that.
   One slice was added, and the end date moved from Jan 1 to Jan 2, 2027.
+- **Dec 9, 2026 (slice 13b).** Slice 13b's code is in: `matrix.estimate(cells, repeats=N)` scales
+  every field, because each pass starts its engines again (the same number the budget check used
+  before); `matrix.select` is the one cell filter that the Modal entry points and the driver both
+  use; a new `repeats` entry point in `modal_app.py` (not a change to `main`, which keeps writing
+  the one-run-per-cell files) stages each pass on the volume under `repeats-staging/<run id>/rNN`
+  and pulls it to `results/repeats/rNN/`, refusing to overwrite a pass that exists. The driver
+  numbers passes from one above the highest `results/repeats/rNN/` on disk and never fills a gap.
+  The Dec 9 smoke request was refused at the token check, for the same reasons as Dec 8, so r01
+  was not pushed. From now on, each slice's own request waits behind the smoke check: the daily
+  request is a new smoke request until one succeeds, then r01 on the next day, then the slice's
+  own requests in order (r02, r03, and so on), one a day. Code slices go on as planned. No slice
+  was added or removed, and the end date did not move. If the requests fall far enough behind
+  that r05 cannot arrive before slice 28 reads the repeats, slice 28 works on the passes that
+  exist and says how many.

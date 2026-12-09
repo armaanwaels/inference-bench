@@ -27,6 +27,13 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 9, 2026. STILL NEEDED (third day): the Modal secrets are still not Modal tokens.** The
+  Dec 9 smoke request was refused at 23:23 UTC for the same two reasons as on Dec 8
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. The code for the
+  first repeated pass (r01) is ready; only the secrets hold it back. The fix is the one in the
+  Dec 8 notice below.
+
 - **Dec 8, 2026. STILL NEEDED: the Modal secrets are set but are not Modal tokens.** The new
   check in the driver ran on today's smoke request at 23:27 UTC and said: `MODAL_TOKEN_ID` does
   not start with `ak-`, and `MODAL_TOKEN_SECRET` does not start with `as-`. Both are set, neither
@@ -973,3 +980,82 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). See the
   notice at the top. This is the one thing blocking GPU runs.
+
+## Dec 9, 2026: slice 13b (repeats in the matrix, the Modal app and the driver; new smoke request)
+
+**Actions result of the last push**
+
+- Run 48187065568, workflow `test`, on `autopilot` at bf9869e (Dec 8 log): concluded success.
+- Run 48187065549, workflow `loadgen-mock`, on `autopilot` at bf9869e: concluded success.
+- The Dec 8 `gpu-run` run 48186749756 was read and logged yesterday.
+
+**Slice 13b done (code part; request r01 waits for the Modal secrets)**
+
+- `bench/matrix.py`: `estimate(cells, repeats=N)` scales every field, startup included, because
+  each pass starts its engines again. One pass is still 26.3 GPU minutes and 0.55 dollars, two
+  are 52.7 minutes and 1.09 dollars (estimates from `matrix.py`, not measurements). New
+  `select()` (the one cell filter), `repeat_name()` (r01 to r99), and `--repeats N` on the
+  command line.
+- `bench/modal_app.py`: a new `repeats` entry point. Each pass is written on the volume under
+  `repeats-staging/<UTC time>-<commit>/rNN`, never under `results/` there, and pulled to
+  `results/repeats/rNN/` as soon as it finishes, so a later failure keeps the passes that
+  completed. It refuses a pass whose local directory exists, refuses a pass that wrote no files,
+  and refuses any listed file outside that pass's directory. The engine functions take the output
+  directory, defaulting to `results`, so `main` behaves as before. `main` now filters through
+  `matrix.select` (same cells).
+- `bench/gpu_run.py`: the `repeats` kind is wired: `modal run bench/modal_app.py::repeats
+  --confirm --engines ... --cache ... --concurrency ... --passes N --first K`, with K one above the
+  highest `results/repeats/rNN/` on disk. A test checks that these options select exactly the
+  request's cells, for five selections.
+- `bench/gpu_request.py`: the estimate calls `matrix.estimate(cells, repeats=N)`; the number is
+  unchanged.
+- Per-request records (`.jsonl`) under `results/repeats/` are not ignored by git; a test guards
+  this. The ignore rule `results/*.jsonl` still covers the top of `results/`.
+- What is not tested here: the `repeats` entry point itself against Modal (it needs a token and
+  a GPU). The listing format of `vol.listdir` was read from modal 1.5.5 but not seen live, so
+  `pull_targets` accepts a bare file name or the path from the volume root. The first r01 run is
+  the real test.
+- Commit d8ac447.
+
+**Today's request: smoke, refused at the token check**
+
+- Pushed `runs/requests/2026-12-09-smoke.json` (kind `smoke`, limit 30 minutes) in commit
+  4c16b2c, after `test` and `loadgen-mock` on d8ac447 concluded success (runs 48429743971 and
+  48429743963). The local budget check said go: estimate and worst case 0.2222 dollars, ledger
+  total 0.2222 dollars.
+- Run 48429909746, workflow `gpu-run`, on 4c16b2c: concluded failure, as expected for a refusal.
+  Started 23:22:59 UTC, ended 23:23:30 UTC. Every setup step passed. The driver refused at the
+  token check: "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start
+  with as-". `modal` was never called.
+- The commit step pushed aa9542d with the run record `results/runs/2026-12-09-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 4c16b2c: concluded success (runs 48429909823 and 48429909755).
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 9)**
+
+- Slice 13b marked done for its code. Requests now queue behind the smoke check: smoke daily
+  until one succeeds, then r01 the next day, then the planned requests in order, one a day. No
+  slice added or removed; end date still Jan 2, 2027.
+
+**Tests**
+
+- Test first: 51 of the new or changed tests failed before the code change (in
+  `tests/test_matrix.py`, the new `tests/test_modal_repeats.py`, and `tests/test_gpu_run.py`,
+  where the old "repeats is not wired" test was replaced). After it: all pass.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 434 passed, 8 skipped, three runs.
+- `uv run pytest -q` (Python 3.13.18): 434 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 28 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it: `test` and `loadgen-mock` on d8ac447 and 4c16b2c concluded success.
+
+**Next slice**
+
+- Slice 14: committed prompt set `bench/prompts/correctness_v1.jsonl` and stream hashing in
+  `bench/correctness.py`. Its request is a new smoke request if the secrets are still wrong, or
+  r01 if a smoke request has succeeded by then.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). See the
+  notices at the top. This is still the one thing blocking GPU runs, now for the third day.
