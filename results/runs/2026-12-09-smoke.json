@@ -1,0 +1,17 @@
+{
+  "request": "2026-12-09-smoke",
+  "kind": "smoke",
+  "question": "Have the Modal secrets been replaced with a real token, and do the images build and pass their CPU checks, with no GPU?",
+  "limit_minutes": 30,
+  "gpu": "none",
+  "decision": [
+    "token check: refused, nothing was launched and no ledger row was written"
+  ],
+  "reasons": [
+    "MODAL_TOKEN_ID does not start with ak-",
+    "MODAL_TOKEN_SECRET does not start with as-"
+  ],
+  "outcome": "refused",
+  "argv": null,
+  "checked_at": "2026-12-09T23:23:26+00:00"
+}
