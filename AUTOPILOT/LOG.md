@@ -27,6 +27,12 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 10, 2026. STILL NEEDED (fourth day): the Modal secrets are still not Modal tokens.** The
+  Dec 10 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 and Dec 9
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. Code slices go on;
+  every GPU request (r01 onward) waits for this. The fix is the one in the Dec 8 notice below.
+
 - **Dec 9, 2026. STILL NEEDED (third day): the Modal secrets are still not Modal tokens.** The
   Dec 9 smoke request was refused at 23:23 UTC for the same two reasons as on Dec 8
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1059,3 +1065,78 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). See the
   notices at the top. This is still the one thing blocking GPU runs, now for the third day.
+
+## Dec 10, 2026: slice 14 (prompt set and stream hashing; new smoke request)
+
+**Actions result of the last push**
+
+- Run 48430161303, workflow `test`, on `autopilot` at 313475d (Dec 9 log): concluded success.
+- Run 48430161183, workflow `loadgen-mock`, on `autopilot` at 313475d: concluded success.
+- The Dec 9 `gpu-run` run 48429909746 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:18 UTC, so the request went first, to land before the UTC day ended.
+  The suite passed on 313475d plus the request file (436 passed, 8 skipped, Python 3.11), and the
+  local budget check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-10-smoke.json` (kind `smoke`, limit 30 minutes) in commit 3b0bdf1.
+- Run 48671188380, workflow `gpu-run`, on 3b0bdf1: concluded failure, as expected for a refusal.
+  Started 23:19:11 UTC, ended 23:19:52 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed 1cbaf38 with the run record `results/runs/2026-12-10-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 3b0bdf1: concluded success (runs 48671188423 and 48671188383).
+
+**Slice 14 done (code part; its request r02 waits behind r01, which waits for the secrets)**
+
+- `bench/prompts/correctness_v1.jsonl`: 14 prompts, ids `short-01` to `short-06`, `medium-01`
+  to `medium-04`, `long-01` to `long-04`. Short ones are written out (a fact, arithmetic, a list,
+  a Python function header, a translation, an explanation). Medium and long are a weather log, a
+  stock list, a train timetable and a small Python module at 20 and 110 rows, each ending with a
+  question. Sizes: short 5 to 13 words, medium 317 to 356 words, long 1577 to 1796 words and at
+  most 8993 characters. These are word and character counts of the prompt file, not token counts.
+- `bench/prompts/make_correctness_v1.py`: makes the file with arithmetic only, no randomness.
+- `bench/correctness.py`: `hash_tokens` (SHA-256 of the token list as compact JSON in UTF-8; all
+  strings or all ids; bool, float, negative ids, a mix and lone surrogates are errors),
+  `hash_text` (SHA-256 of UTF-8, no normalisation), `first_difference` (None when equal, the
+  shorter length when one is a prefix), and the prompt set: `PROMPT_SETS` pins the file's
+  SHA-256 (`edd8f921...`), `load_prompt_set` refuses a file that does not match, `parse_prompts`
+  refuses a malformed file and names the line, `prompt_set_record` gives name, path, digest and
+  count for slice 16's result files.
+- Commit be40239. `test` and `loadgen-mock` on be40239 concluded success (runs 48671671000 and
+  48671670873).
+- What is not checked here: the prompt token counts. No tokenizer is available offline. The
+  longest prompt is digit-heavy, and Qwen splits digits, so the test bounds characters too (9500,
+  under about 3200 tokens at three characters per token). Slice 16's first reference pass
+  records the real counts.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 10)**
+
+- Slice 14 marked done for its code, with the facts above. No slice added or removed; end date
+  still Jan 2, 2027.
+
+**Tests**
+
+- Test first: `tests/test_correctness_hashing.py` (49 tests) failed at collection before the
+  module existed. After it: 49 passed.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 485 passed, 8 skipped, two runs.
+- `uv run pytest -q` (Python 3.13.18): 485 passed, 8 skipped, two runs.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 31 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it: `test` and `loadgen-mock` on 3b0bdf1 and be40239 concluded success.
+
+**Next slice**
+
+- Slice 15: Scout 3. Follow up on the candidates in `UPSTREAM.md`, plus the two checks left by
+  slice 9 (sm_89 tuned matmul table in vLLM `main`; SGLang per-request seed outside deterministic
+  mode). The day's request is a new smoke request if the secrets are still wrong, or r01 if one
+  has succeeded.
+- Dec 17 rule check: `UPSTREAM.md` already lists three candidates with reproduction steps
+  (written as commands, not yet run for this project), so no notice is needed yet.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). See the
+  notices at the top. This is still the one thing blocking GPU runs, now for the fourth day.

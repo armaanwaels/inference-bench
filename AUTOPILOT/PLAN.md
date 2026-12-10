@@ -328,7 +328,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 
 ### Part D: correctness suite (goal 2)
 
-- [ ] **14. Prompt set and stream hashing. Request: repeats r02, if r01 was sound.** A
+- [x] **14. Prompt set and stream hashing. Request: repeats r02, if r01 was sound.** Code done
+  Dec 10, 2026. The day's request was a smoke request, refused at the token check (see the Dec 10
+  edit), so r01 and r02 still wait. A
   committed prompt file (`bench/prompts/correctness_v1.jsonl`) with short, medium and long
   prompts, and its SHA-256 recorded in every result. `bench/correctness.py`: hash of a token
   list, hash of text, and the first position where two streams differ. Test: known vectors, order
@@ -554,3 +556,16 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   was added or removed, and the end date did not move. If the requests fall far enough behind
   that r05 cannot arrive before slice 28 reads the repeats, slice 28 works on the passes that
   exist and says how many.
+
+- **Dec 10, 2026 (slice 14).** Slice 14's code is in. The prompt set has 6 short, 4 medium and 4
+  long prompts; medium and long are four kinds of document (weather log, stock list, timetable,
+  small Python module) at 20 and 110 rows, each with a question. They are made by
+  `bench/prompts/make_correctness_v1.py` with no randomness, and a test checks the script
+  reproduces the committed file byte for byte. The file's SHA-256 is pinned in
+  `bench/correctness.py`, and a file that does not match is refused. Lengths are checked in words
+  and characters only, since no tokenizer is available offline; slice 16 records the prompt token
+  counts the engine returns, and if a long prompt turns out too close to the 4096 token context,
+  that is a new set (`correctness_v2`), never an edit of v1. The token hash keeps token boundaries
+  and keeps ids apart from strings (compact JSON in UTF-8, then SHA-256). The Dec 10 smoke request
+  was refused at the token check, for the fourth day. No slice was added or removed, and the end
+  date did not move.
