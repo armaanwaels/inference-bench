@@ -27,6 +27,19 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 11, 2026. STILL NEEDED (fifth day): the Modal secrets are still not Modal tokens.** The
+  Dec 11 smoke request was refused at 23:18 UTC for the same two reasons as on Dec 8 to Dec 10
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. The fix is the one
+  in the Dec 8 notice below.
+
+- **Dec 11, 2026. The scheduled run could not read the issue trackers.** Every fetch of a vLLM or
+  SGLang issue page needed an approval, and in a scheduled run nobody is there to give it, so no
+  page was read. This was not worked around. Today's scout work used released source on PyPI
+  instead, and the thread follow-up moved to slice 21 (due Dec 17). If the scout slices should
+  read issue pages, allow web page fetches from github.com for this scheduled task. Without that,
+  `UPSTREAM.md` keeps the Dec 4 thread status.
+
 - **Dec 10, 2026. STILL NEEDED (fourth day): the Modal secrets are still not Modal tokens.** The
   Dec 10 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 and Dec 9
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1140,3 +1153,78 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). See the
   notices at the top. This is still the one thing blocking GPU runs, now for the fourth day.
+
+## Dec 11, 2026: slice 15 (Scout 3, in part; new smoke request)
+
+**Actions result of the last push**
+
+- Run 48671888696, workflow `test`, on `autopilot` at 325620c (Dec 10 log): concluded success.
+- Run 48671888772, workflow `loadgen-mock`, on `autopilot` at 325620c: concluded success.
+- The Dec 10 `gpu-run` run 48671188380 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:17 UTC, so the request went first. The suite passed on 325620c plus the
+  request file (486 passed, 8 skipped, Python 3.11), and the local budget check said go:
+  estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-11-smoke.json` (kind `smoke`, limit 30 minutes) in commit 5891238.
+- Run 48896705796, workflow `gpu-run`, on 5891238: concluded failure, as expected for a refusal.
+  Started 23:18:27 UTC, ended 23:19:02 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed bc7996e with the run record `results/runs/2026-12-11-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 5891238: concluded success (runs 48896705756 and 48896705849).
+
+**Slice 15 done in part (scout, no code)**
+
+- Not done: the thread follow-up. The issue and pull request pages (vLLM 27433, 40896, 58899,
+  60074, 64066, 71487, 67275; SGLang 48474, 50045, 39597) could not be fetched: each fetch needed
+  an approval nobody could give. Not worked around. No candidate was dropped, since nothing new
+  was learned about them. Moved to the start of slice 21.
+- Done, from released source on PyPI (downloaded and read, nothing run):
+  - Newest releases on Dec 11: vllm 0.35.0 (Dec 8) and sglang 1.0.0 (Dec 1).
+  - vLLM 0.35.0 maps sm_89 to a tuned matmul family `"ada"` with 5 shapes, which look like
+    `Qwen/Qwen3-1.7B` (inference). This repository's model appears not to be covered, but its
+    sizes could not be confirmed here (huggingface.co is not reachable), so that part is marked
+    UNVERIFIED in `UPSTREAM.md`. The `main` branch was not read; the release was.
+  - SGLang: the per-request seed is dropped outside deterministic mode in 0.5.23 (48474 holds)
+    and kept in 1.0.0 for sampled requests without speculative decoding. PLAN.md slice 19 now
+    reflects this.
+  - vLLM 0.35.0 still has no cold and warm cache test in `tests/v1/determinism/`.
+- Two best candidates marked (on the Dec 4 thread status): vLLM 40896 (a cold and warm prefix
+  cache test) and vLLM 27433 model coverage (an L4 validation and a docs pull request).
+- Commit bda1802.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 11)**
+
+- Slice 15 marked done in part. Slice 21 now starts with the thread follow-up. Slice 19 says which
+  SGLang versions report the seeded profile and which check it. No slice added or removed; end
+  date still Jan 2, 2027.
+
+**Tests**
+
+- No code changed, so no new test (scout slice).
+- `uv run --python 3.11 pytest -q` (the version CI uses): 486 passed, 8 skipped. One more than
+  Dec 10, from the new request file.
+- `uv run pytest -q`: 486 passed, 8 skipped (this run's default Python was 3.11.18).
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 31 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it: `test` and `loadgen-mock` on 5891238 concluded success.
+
+**Next slice**
+
+- Slice 16: correctness client, reference pass (each prompt alone, tokens, hashes, settings and
+  the logprob of each chosen token). Its request is r03 in the plan, but requests queue behind the
+  smoke check: a new smoke request if the secrets are still wrong, or r01 if one has succeeded.
+- Dec 17 rule check: `UPSTREAM.md` lists three candidates with reproduction steps (commands, not
+  yet run for this project), so no notice is needed yet.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
+  the one thing blocking GPU runs, now for the fifth day.
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
+  can read the issue trackers (see the Dec 11 notice).
+
