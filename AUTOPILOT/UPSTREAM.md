@@ -7,6 +7,90 @@ chooses the issue, writes the patch and submits it himself.
 **Dec 17, 2026 rule:** from that date, if this file has no issue with a reproduction, the top of
 `LOG.md` says so.
 
+## Status on Dec 11, 2026 (slice 15, Scout 3, partly done)
+
+**What could not be done today.** The issue and pull request pages could not be read. Each page
+fetch needed an approval that nobody was there to answer in this scheduled run, so the fetch was
+never sent. This was not worked around. So the status of 27433, 40896, 58899 (and pull requests
+60074 and 64066), 71487, 67275, SGLang 48474, 50045 and 39597 is still as seen on Dec 4, 2026.
+No candidate was dropped today, because nothing new was learned about any of them. The thread
+follow-up moves to slice 21 (Scout 4), which reads every candidate page again before it writes
+the final reproduction commands.
+
+**What was done today, from released source on PyPI** (the same method as slice 2; the files
+were downloaded and read, nothing was run):
+
+- Newest releases on PyPI on Dec 11, 2026: **vllm 0.35.0** (files uploaded Dec 8, 2026) and
+  **sglang 1.0.0** (uploaded Dec 1, 2026). Both are newer than the releases recorded on Nov 27.
+  The reproduction commands below still say 0.34.0; slice 20 chooses the current release for the
+  correctness cells, and slice 21 updates the commands to match.
+- **vLLM, tuned batch invariant matmul table for the L4 (sm_89).** Read in the 0.35.0 source
+  archive, file `vllm/model_executor/determinism/batch_invariant_configs.py` (the function moved
+  there; it is no longer in `vllm/model_executor/layers/batch_invariant.py`).
+  `_get_tuned_matmul_arch_family` returns `"ada"` for compute capability 8.9:
+  `if capability.major == 8 and capability.minor == 9: return "ada"`. The table
+  `_BATCH_INVARIANT_MATMUL_TUNED_CONFIGS` has an `"ada"` entry with 5 shapes (N, K):
+  (12288, 2048), (2048, 6144), (4096, 2048), (151936, 2048), (2048, 2048). Shapes not in the table
+  use one default config (`_get_matmul_config` returns `default` when
+  `device_configs.get((N, K))` is None). Only bf16 uses the table. A100 (8.0) gets no family at
+  all, which matches what 71487 reports.
+  - Inference, not verified: those 5 shapes are the linear layers of `Qwen/Qwen3-1.7B` (hidden
+    size 2048, MLP size 6144, vocabulary 151936), the default model of the upstream test suite.
+  - UNVERIFIED (the model config could not be read here: huggingface.co is not reachable from
+    this run): `Qwen/Qwen2.5-7B-Instruct`, this repository's model, has hidden size 3584 and MLP
+    size 18944, so its shapes would be (4608, 3584), (3584, 3584), (37888, 3584) and
+    (3584, 18944). None of these is in any family's table in 0.35.0 (checked against all four:
+    ada, hopper, blackwell, sm120). If the config confirms the sizes, batch invariant mode on an
+    L4 runs this model on the default config for every linear layer, the same situation 71487
+    describes for the A100.
+  - A second effect, read in `vllm/config/vllm.py` (0.35.0): when the model's shapes are in the
+    table, batch invariant mode turns on breakable CUDA graphs and runs without `torch.compile`;
+    when they are not, that switch stays off. So for this repository's model the compiled path,
+    where 58899's Inductor config pick happens, is the one that runs. Whether 0.35.0 contains pull
+    request 60074 was not checked.
+  - What this changes: the 71487 lead gets stronger. An L4 throughput comparison of this model
+    with the mode on and off would be data for a card that has a table but not for this model.
+    It still needs PLAN.md slice 20 before it has a reproduction.
+- **SGLang, per-request seed outside deterministic mode (48474).** Read in the wheels of 0.5.23
+  and 1.0.0, file `sglang/srt/sampling/sampling_batch_info.py`. On both, the completions route
+  passes the request's `seed` on as `sampling_seed` (`serving_completions.py`).
+  - **0.5.23: the issue's claim holds.** The seed tensor is built only `if enable_deterministic`,
+    `else None`, so outside deterministic mode the seed is dropped.
+  - **1.0.0: it no longer holds for this repository's setup.** A new helper `_rows_with_seed`
+    keeps the seed of each row that sets one and has `top_k > 1` (any temperature above 0, since
+    temperature 0 sets `top_k = 1`), and the comment says: "A deterministic run defaults to 42;
+    otherwise the row stays random." The one exception is speculative decoding, which logs
+    "sampling_seed is ignored with speculative decoding unless --enable-deterministic-inference is
+    set." This repository does not use speculative decoding. The sampler also forces the
+    `pytorch` sampling backend for seeded rows, with the comment "Seeded draws must not depend on
+    the row's batch slot".
+  - What this changes for PLAN.md slice 19: on SGLang 1.0.0 a seeded request in default mode is
+    expected to repeat, so a mismatch is a finding, not an expected difference. On 0.5.23 and on
+    the pin 0.5.2 (no deterministic mode at all) it is expected to differ and is reported, not
+    failed. Whether 48474 was closed by this change was not seen (the page could not be read).
+- **vLLM 0.35.0 test suite, for the 27433 and 40896 steps.** `tests/v1/determinism/utils.py`
+  still defaults to `Qwen/Qwen3-1.7B`, and `test_batch_invariance.py` reads the same environment
+  settings with the same defaults as recorded on Dec 4. In 0.35.0 neither
+  `test_batch_invariance.py` nor `test_online_batch_invariance.py` mentions a cold or warm cache;
+  `test_batch_invariance.py` sets `enable_prefix_caching=False` in four places. So the cold and
+  warm test suggested under 40896 is still not in the release (a duplicate check against open
+  pull requests is still needed). The docs page in 0.35.0 still says "NVIDIA GPUs with compute
+  capability 8.0 or higher".
+
+**The two best candidates, as of Dec 11** (on the Dec 4 thread status, to be confirmed in
+slice 21 before Armaan acts on either):
+
+1. **vLLM 40896**, contribution: a cold and warm prefix cache test in batch invariant mode. A
+   defect, no assignee, a maintainer invited a pull request, and the test is still missing in
+   0.35.0.
+2. **vLLM 27433, model coverage**, contribution: a validation run on an L4 and a `[Doc]` pull
+   request. Labelled `good first issue`, the path is well worn (two docs pull requests from 8.x
+   cards), and today's finding means the L4 path in batch invariant mode is mostly untuned for
+   anything but the default test model, which is worth checking with a real run.
+
+Kept but not marked: vLLM 58899 (a fix pull request already exists; the contribution is a
+comment with L4 results) and the 71487 lead (no reproduction until slice 20).
+
 ## Status on Dec 4, 2026
 
 Slice 9 (Scout 2) searched both trackers and read every lead left by slice 2. Result:
@@ -119,6 +203,7 @@ Checked on Nov 27, 2026 against the release files on PyPI, not against memory.
 | Pinned in this repository | 0.20.2 | 0.5.2 |
 | Pin released on PyPI | May 10, 2026 | Sep 11, 2025 |
 | Newest release on PyPI on Nov 27, 2026 | 0.34.0 (Nov 16, 2026) | 0.5.23 (Oct 30, 2026) |
+| Newest release on PyPI on Dec 11, 2026 | 0.35.0 (Dec 8, 2026) | 1.0.0 (Dec 1, 2026) |
 | Deterministic mode | `VLLM_BATCH_INVARIANT=1` | `--enable-deterministic-inference` |
 | Does the pin have it | Yes | **No** |
 
@@ -491,9 +576,10 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   any batch size, including prefill.
 - Why it fits: `Qwen/Qwen2.5-7B-Instruct` on one L4 is exactly what this repository benchmarks,
   and the gate (PLAN.md Part F) compares throughput between two run sets. Batch invariant mode on
-  versus off on the L4 is the same comparison. Whether the L4 (sm_89) has a tuned table on
-  `main` was not checked; slice 15 reads `_get_tuned_matmul_arch_family` to find out. If it has
-  none, L4 numbers are new data for 67275.
+  versus off on the L4 is the same comparison. Checked on Dec 11, 2026 in the 0.35.0 release (not `main`): the
+  L4 has a table (`"ada"`), but with 5 shapes that do not include this repository's model, if
+  its sizes are as recorded there (UNVERIFIED). See "Status on Dec 11, 2026". If so, L4 numbers
+  for this model are new data for 67275.
 - Reproduction steps: none yet. It needs the engine modes of PLAN.md slice 20 (vLLM with
   `VLLM_BATCH_INVARIANT=1` as a mode). After slice 20 it is one performance pass per mode through
   the GPU workflow, with this repository's load generator.
@@ -522,6 +608,8 @@ These are not candidates. They change how this repository's correctness suite sh
   sampling on SGLang default mode is expected to differ from run to run and is reported, not
   counted as a defect. The issue asks for a separate option; it is a feature request from another
   project's maintainer and is not a candidate for Armaan.
+  Checked on Dec 11, 2026 (slice 15) in the released wheels: true for 0.5.23, no longer true for
+  1.0.0 without speculative decoding. See "Status on Dec 11, 2026".
 
 ## Searches made on Dec 4, 2026
 

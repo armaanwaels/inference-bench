@@ -335,7 +335,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   prompts, and its SHA-256 recorded in every result. `bench/correctness.py`: hash of a token
   list, hash of text, and the first position where two streams differ. Test: known vectors, order
   matters, empty stream is handled.
-- [ ] **15. Scout 3.** Follow up on candidates: check whether each still reproduces on current
+- [x] **15. Scout 3.** Done Dec 11, 2026, in part: the two source checks are done and the two
+  best candidates are marked; the thread follow-up could not be done (the issue pages could not
+  be fetched in the scheduled run) and moved to slice 21. Follow up on candidates: check whether each still reproduces on current
   releases according to the thread, whether someone is assigned, and what a maintainer asked for.
   Drop stale ones. Mark the two best. Also two checks left by slice 9: whether vLLM `main` has a
   tuned batch invariant matmul table for sm_89 (`_get_tuned_matmul_arch_family`), and whether
@@ -364,8 +366,10 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   apart on scripted mock faults.
 - [ ] **19. Sampling settings.** Two profiles: greedy (temperature 0) and seeded sampling
   (temperature above 0 with a fixed seed). The exact request fields per engine come from the docs
-  read in the scout slices. If slice 15 confirms that SGLang ignores the seed outside its
-  deterministic mode, the seeded profile on SGLang default mode is reported, not failed. The profile is part of every record and of the hash input description.
+  read in the scout slices. Slice 15 found that SGLang 0.5.23 drops the seed outside its
+  deterministic mode and SGLang 1.0.0 keeps it (without speculative decoding). So the seeded
+  profile on SGLang default mode is reported, not failed, on 0.5.2 and 0.5.23, and is a real
+  check on 1.0.0 and later. The profile is part of every record and of the hash input description.
   Test: the mock honours the seed, same seed matches, different seeds differ.
 - [ ] **20. Engine modes and engine versions.** Server commands and environment for each engine in
   default mode and in deterministic mode (`VLLM_BATCH_INVARIANT=1`;
@@ -380,8 +384,13 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   `matrix.py` with their own time and cost estimate. Test: pure functions only (commands,
   environment, package list per version, cell list, estimate). If this is too much for one
   review, the version part is split off as its own slice (rule 9).
-- [ ] **21. Scout 4.** Rewrite the reproduction steps of the best candidates as commands of this
-  repository's correctness suite, so the workflow can run them. Check the Dec 17 rule early.
+- [ ] **21. Scout 4.** First, the thread follow-up left by slice 15: read every candidate page
+  again (status, assignee, what a maintainer asked for, whether 60074 merged, whether 48474 was
+  closed), drop stale ones, and confirm or change the two best. If the pages still cannot be
+  fetched, say so in LOG.md and work from the Dec 4 status. Then rewrite the reproduction steps
+  of the best candidates as commands of this
+  repository's correctness suite, so the workflow can run them, on the releases chosen in
+  slice 20. Check the Dec 17 rule early.
 - [ ] **22. Modal entry point for correctness. Request: correctness, vLLM.** An entry point that
   starts an engine in each mode, runs the correctness client next to it and writes
   `results/correctness/<engine>-<mode>.json`. Nothing launches without `--confirm`. The run
@@ -569,3 +578,13 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   and keeps ids apart from strings (compact JSON in UTF-8, then SHA-256). The Dec 10 smoke request
   was refused at the token check, for the fourth day. No slice was added or removed, and the end
   date did not move.
+- **Dec 11, 2026 (slice 15).** Scout 3 was done in part. The issue and pull request pages could
+  not be fetched in the scheduled run (each fetch needed an approval nobody could give), so the
+  thread follow-up moved to the start of slice 21. The two source checks were done in released
+  source on PyPI: vLLM 0.35.0 has a tuned batch invariant matmul table for sm_89 (`"ada"`) with 5
+  shapes, which appear not to cover this repository's model; SGLang 1.0.0 honours a per-request
+  seed outside deterministic mode, and 0.5.23 does not. Slice 19 now says which SGLang versions
+  report and which check the seeded profile. Newest releases on Dec 11: vllm 0.35.0, sglang
+  1.0.0; slice 20 picks the current releases from these or newer. The Dec 11 smoke request was
+  refused at the token check, for the fifth day. No slice was added or removed, and the end date
+  did not move.
