@@ -31,7 +31,8 @@ Result file format "correctness-result-v1" (one JSON object):
                  id, bucket, status ("ok" or "failed"), error (null when ok),
                  tokens (token strings), token_count, token_hash (correctness.hash_tokens),
                  text, text_hash (correctness.hash_text), logprobs (one number or null per
-                 token), finish_reason
+                 token), finish_reason, prompt_tokens (usage.prompt_tokens as the engine
+                 reports it, null when missing; a missing count is not a failure)
 
 Command:
 
@@ -63,7 +64,16 @@ import correctness
 
 FORMAT = "correctness-result-v1"
 DEFAULT_TIMEOUT_S = 120.0
-_OUTPUT_FIELDS = ("tokens", "token_count", "token_hash", "text", "text_hash", "logprobs", "finish_reason")
+_OUTPUT_FIELDS = (
+    "tokens",
+    "token_count",
+    "token_hash",
+    "text",
+    "text_hash",
+    "logprobs",
+    "finish_reason",
+    "prompt_tokens",
+)
 
 
 @dataclass(frozen=True)
@@ -154,6 +164,15 @@ def _parse_choice(response: object) -> tuple[str, list[str], list[float | None],
     return text, tokens, [None if v is None else float(v) for v in values], choice.get("finish_reason")
 
 
+def _prompt_tokens(response: dict) -> int | None:
+    """usage.prompt_tokens as the engine reports it, or None when it is missing or not a count."""
+    usage = response.get("usage")
+    value = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def record_from_response(prompt: correctness.Prompt, response: object) -> dict:
     """The record of one prompt from a parsed response body. A body in the wrong shape is a failure."""
     try:
@@ -173,6 +192,7 @@ def record_from_response(prompt: correctness.Prompt, response: object) -> dict:
         "text_hash": text_hash,
         "logprobs": values,
         "finish_reason": finish_reason,
+        "prompt_tokens": _prompt_tokens(response),
     }
 
 

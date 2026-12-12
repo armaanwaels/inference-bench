@@ -100,6 +100,20 @@ def test_records_hold_tokens_hashes_text_and_logprobs_from_the_engine():
         assert record["error"] is None
 
 
+def test_records_hold_the_prompt_token_count_the_engine_reports():
+    # The Dec 10 plan edit: the long prompts were sized in words, so the engine's own count is kept.
+    records = run_pass()
+    for prompt, record in zip(PROMPTS, records, strict=True):
+        assert record["prompt_tokens"] == mock_server.count_prompt_tokens(prompt.prompt)
+
+
+def test_a_response_without_usage_is_still_ok_with_a_null_prompt_token_count():
+    script = mock_server.parse_script({"faults": [{"kind": "no_usage", "requests": [1]}]})
+    records = run_pass(script=script, prompts=PROMPTS[:1])
+    assert records[0]["status"] == "ok"
+    assert records[0]["prompt_tokens"] is None
+
+
 def test_the_pass_is_one_request_in_flight_so_an_in_flight_fault_never_fires():
     # Output changes from position 0 when two or more requests are in flight. One at a time,
     # it must never change.
@@ -125,7 +139,16 @@ def test_an_http_500_is_a_failed_record_with_no_hash():
     assert failed["id"] == PROMPTS[2].id
     assert failed["status"] == "failed"
     assert "500" in failed["error"]
-    for key in ("tokens", "token_hash", "text", "text_hash", "logprobs", "token_count", "finish_reason"):
+    for key in (
+        "tokens",
+        "token_hash",
+        "text",
+        "text_hash",
+        "logprobs",
+        "token_count",
+        "finish_reason",
+        "prompt_tokens",
+    ):
         assert failed[key] is None
     assert all(r["status"] == "ok" for n, r in enumerate(records) if n != 2)
 
