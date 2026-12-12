@@ -343,7 +343,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   tuned batch invariant matmul table for sm_89 (`_get_tuned_matmul_arch_family`), and whether
   SGLang honours a per-request sampling seed only with `--enable-deterministic-inference`
   (SGLang 48474), read in the source of the current release.
-- [ ] **16. Correctness client: reference pass. Request: repeats r03.** Send every prompt
+- [x] **16. Correctness client: reference pass. Request: repeats r03.** Code done Dec 12, 2026.
+  The day's request was a smoke request, refused at the token check (see the Dec 12 edit), so
+  r01 to r03 still wait. Send every prompt
   alone (batch size 1, one request in flight), record tokens, hashes and the request settings.
   Also record the logprob of each chosen token as the engine returns it, because in vLLM 40896
   and 54487 the tokens matched while the logprobs did not (slice 9). Token hashes stay the
@@ -588,3 +590,12 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   1.0.0; slice 20 picks the current releases from these or newer. The Dec 11 smoke request was
   refused at the token check, for the fifth day. No slice was added or removed, and the end date
   did not move.
+- **Dec 12, 2026 (slice 16).** Slice 16's code is in: `bench/correctness_client.py` with the
+  command `reference`. Requests are plain (not streamed) `/v1/completions` calls with one prompt,
+  temperature 0 by default, a seed, `logprobs: 1`, so the whole token list and one logprob per
+  token arrive in one body. The result file format is named `correctness-result-v1` and is
+  described in the module docstring. Each record also keeps `usage.prompt_tokens` as the engine
+  reports it (null when missing), as the Dec 10 edit asked, so slice 22's first real run shows
+  whether a long prompt is too close to the context. The comparison and the largest logprob gap
+  are left to slice 17, which reads these files. The Dec 12 smoke request was refused at the
+  token check, for the sixth day. No slice was added or removed, and the end date did not move.

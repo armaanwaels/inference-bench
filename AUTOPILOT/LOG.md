@@ -27,6 +27,13 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 12, 2026. STILL NEEDED (sixth day): the Modal secrets are still not Modal tokens.** The
+  Dec 12 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 to Dec 11
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project: repeats r01 to r03 are all waiting, and the first correctness
+  request (slice 22, due Dec 18) will wait too. The fix is the one in the Dec 8 notice below.
+
 - **Dec 11, 2026. STILL NEEDED (fifth day): the Modal secrets are still not Modal tokens.** The
   Dec 11 smoke request was refused at 23:18 UTC for the same two reasons as on Dec 8 to Dec 10
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1228,3 +1235,79 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
   can read the issue trackers (see the Dec 11 notice).
 
+
+## Dec 12, 2026: slice 16 (correctness client, reference pass; new smoke request)
+
+**Actions result of the last push**
+
+- Run 48897947456, workflow `test`, on `autopilot` at 8702728 (Dec 11 log): concluded success.
+- Run 48897947421, workflow `loadgen-mock`, on `autopilot` at 8702728: concluded success.
+- The Dec 11 `gpu-run` run 48896705796 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:18 UTC, so the request went first. The suite passed on 8702728 plus the
+  request file (487 passed, 8 skipped, Python 3.11), and the local budget check
+  (`python bench/gpu_request.py check`) said go: estimate and worst case 0.2222 dollars, ledger
+  total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-12-smoke.json` (kind `smoke`, limit 30 minutes) in commit 9f1f128.
+- Run 49039353224, workflow `gpu-run`, on 9f1f128: concluded failure, as expected for a refusal.
+  Started 23:18:29 UTC, ended 23:19:11 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed 4e8dc97 with the run record `results/runs/2026-12-12-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 9f1f128: concluded success (runs 49039353179 and 49039353182).
+
+**Slice 16 done (code; its request r03 waits behind the smoke check)**
+
+- New `bench/correctness_client.py`, command `reference`. Each prompt of the pinned set is sent
+  alone, one request in flight, as a plain `/v1/completions` call with temperature 0 by default,
+  a seed, `logprobs: 1` and no stream.
+- Each record keeps: id, bucket, status, error, tokens, token count, token hash, text, text hash,
+  the logprob of each chosen token as the engine returned it (null kept as null), finish reason,
+  and `usage.prompt_tokens` as the engine reports it (asked for by the Dec 10 plan edit).
+- A failed request (HTTP error, no server, cut body, body in the wrong shape) is a record with
+  status `failed`, the error, and null in every output field, so it can never count as a match.
+- Result file format `correctness-result-v1`, described in the module docstring: format, pass,
+  condition (batch size 1, one in flight), prompt set record with SHA-256, settings, engine name,
+  version and mode, start and end time, summary counts, records. The file is written even when a
+  request failed; the command exits 1 then, 0 when all succeeded.
+- Not in this slice: comparing passes and the largest logprob gap (slice 17).
+- Commits 65a621a (client and tests) and 122a693 (prompt token count).
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 12)**
+
+- Slice 16 marked done. No slice added or removed; end date still Jan 2, 2027.
+
+**Tests**
+
+- New `tests/test_correctness_client.py`, 24 tests, written first and seen failing (module
+  missing; then the two prompt token count tests and the extended null-field check failed before
+  that field was added). Against the mock: every prompt has one record in order; tokens, hashes,
+  text and logprobs equal the mock's pure functions; one request in flight never trips an
+  in-flight batch fault (with the wait for `in_flight == 0` between requests); the seed reaches
+  the server; HTTP 500, a cut body and no server are failed records with no hash; eight wrong
+  response shapes are failed records; the result document and the command, including exit 1.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 511 passed, 8 skipped.
+- `uv run pytest -q`: 511 passed, 8 skipped (this run's default Python was 3.11.18).
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 33 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 17: conditions and comparison (batch sizes 1, 4, 16; 1, 8 and 32 in flight; mismatches
+  per condition with the first differing position; largest logprob gap next to the hash verdict).
+  The day's request is a new smoke request if the secrets are still wrong, or r01 if one has
+  succeeded.
+- Dec 17 rule check: `UPSTREAM.md` lists three candidates with reproduction steps (commands, not
+  yet run for this project), so no notice is needed yet.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
+  the one thing blocking GPU runs, now for the sixth day.
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
+  can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 17) needs this.
