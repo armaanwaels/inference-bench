@@ -321,3 +321,26 @@ def test_script_file_with_batch_fault_loads(tmp_path):
     path.write_text(json.dumps({"batch_fault": {"from_position": 1, "in_flight_above": 8}}))
     script = mock_server.load_script(path)
     assert script.batch_fault == mock_server.BatchFault(from_position=1, in_flight_above=8)
+
+
+def test_a_burst_of_64_connections_at_once_is_answered_without_resets():
+    # Slice 17 sends 32 requests at once. The socketserver default listen backlog is 5, which
+    # reset some connections of a burst; the mock must accept a burst like an engine server does.
+    script = {"ttft_ms": 200}
+    with scripted(script) as running:
+        barrier = threading.Barrier(64)
+        statuses = []
+        lock = threading.Lock()
+
+        def one(n):
+            barrier.wait()
+            status, _ = send(running, {"prompt": PROMPTS[n % len(PROMPTS)]})
+            with lock:
+                statuses.append(status)
+
+        threads = [threading.Thread(target=one, args=(n,)) for n in range(64)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+    assert statuses == [200] * 64

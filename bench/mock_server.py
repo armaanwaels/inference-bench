@@ -585,6 +585,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.finish_request_count()
 
 
+class _Server(ThreadingHTTPServer):
+    # The socketserver default backlog is 5, which resets connections of a burst of 32 requests
+    # (slice 17). Engine servers listen with a far larger backlog, so the mock does too.
+    request_queue_size = 256
+
+
 class MockServer:
     """The mock on a background thread. Use it as a context manager in tests.
 
@@ -607,7 +613,7 @@ class MockServer:
             tokens_per_chunk = script.tokens_per_chunk or DEFAULT_TOKENS_PER_CHUNK
         if isinstance(tokens_per_chunk, bool) or not isinstance(tokens_per_chunk, int) or tokens_per_chunk < 1:
             raise ValueError("tokens_per_chunk must be an integer of at least 1")
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+        self._httpd = _Server(("127.0.0.1", port), _Handler)
         self._httpd.daemon_threads = True
         self._httpd.model = model
         self._httpd.tokens_per_chunk = tokens_per_chunk

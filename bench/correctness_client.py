@@ -1,9 +1,16 @@
-"""Correctness suite, part two: the client and its reference pass.
+"""Correctness suite, part two: the client, its reference pass and its condition passes.
 
 The reference pass sends every prompt of a pinned prompt set alone: one prompt per request and one
 request in flight. For each prompt it records the output tokens, their hash, the text and its
-hash, and the logprob of each chosen token as the engine returned it. Later passes (other batch
-sizes, other numbers of requests in flight) are compared with this one.
+hash, and the logprob of each chosen token as the engine returned it.
+
+A condition pass sends the same prompts with the same settings, several prompts per request
+(batch size, a prompt list in one request) or several requests at once (in flight), and is
+compared with the reference pass by bench/correctness_compare.py. The planned conditions are
+batch size 4 and 16 with one request in flight, and 8 and 32 requests in flight with batch size 1
+(CONDITIONS). To fill every batch and the window, the prompts are sent in prompt set order and
+then again from the start until there are at least batch_size * in_flight outputs and every batch
+is full; each record says which copy of its prompt it is and which request carried it.
 
 Token hashes are the pass or fail test. Logprobs are recorded because in vLLM 40896 and 54487 the
 tokens matched while the logprobs did not, so a comparison reports the largest logprob gap next to
@@ -26,7 +33,7 @@ Result file format "correctness-result-v1" (one JSON object):
     engine       {"name", "version", "mode"} as given by the caller, null when not given
     started_at   UTC time the pass started, ISO 8601, or null
     finished_at  UTC time the pass ended, ISO 8601, or null
-    summary      {"prompts", "ok", "failed"}
+    summary      {"prompts" (records), "ok", "failed"}
     records      one per prompt, in prompt set order:
                  id, bucket, status ("ok" or "failed"), error (null when ok),
                  tokens (token strings), token_count, token_hash (correctness.hash_tokens),
@@ -34,11 +41,29 @@ Result file format "correctness-result-v1" (one JSON object):
                  token), finish_reason, prompt_tokens (usage.prompt_tokens as the engine
                  reports it, null when missing; a missing count is not a failure)
 
-Command:
+A condition pass uses the same format with these differences:
+
+    pass         "condition"
+    condition    {"batch_size": B, "in_flight": F}
+    observed     {"requests": requests sent, "max_in_flight": the most requests the client had
+                 open at once}
+    records      one per output, in the order of condition_items, each with two more fields:
+                 copy (0 for the first time a prompt is sent, then 1, 2, ...) and request
+                 (the number of the request that carried it, from 0). prompt_tokens is null when
+                 the batch size is above 1, because usage.prompt_tokens covers the whole batch.
+
+In a condition pass a batch response must have one choice per prompt, with each "index" from 0 to
+B - 1 once. Choices are matched to prompts by index. A response in another shape fails every
+prompt of that request.
+
+Commands:
 
     python bench/correctness_client.py reference --url http://127.0.0.1:8000 --model MODEL \\
         --max-tokens 64 --seed 0 --engine vllm --engine-version 0.20.2 --mode default \\
         --out results/correctness/<name>.json
+
+    python bench/correctness_client.py condition --batch-size 16 --in-flight 1 (other options as
+        above) --out results/correctness/<name>.json
 
 The file is written even when a request failed. The exit code is 0 when every request succeeded
 and 1 otherwise.
@@ -53,9 +78,11 @@ import http.client
 import json
 import math
 import sys
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -119,6 +146,54 @@ def request_body(prompt: str, settings: Settings) -> dict:
     }
 
 
+def batch_body(prompts: Sequence[str], settings: Settings) -> dict:
+    """The body of one request of a condition pass. A batch of one is a plain reference request."""
+    if len(prompts) == 1:
+        return request_body(prompts[0], settings)
+    return {**request_body("", settings), "prompt": list(prompts)}
+
+
+@dataclass(frozen=True)
+class Condition:
+    """How many prompts go in one request, and how many requests are open at once."""
+
+    batch_size: int
+    in_flight: int
+
+    def __post_init__(self):
+        for key in ("batch_size", "in_flight"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{key} must be an integer of at least 1")
+
+    @property
+    def name(self) -> str:
+        return f"b{self.batch_size}-f{self.in_flight}"
+
+    def record(self) -> dict:
+        return {"batch_size": self.batch_size, "in_flight": self.in_flight}
+
+
+# The plan's conditions (slice 17): batch size 4 and 16, then 8 and 32 requests in flight.
+CONDITIONS = (Condition(4, 1), Condition(16, 1), Condition(1, 8), Condition(1, 32))
+
+
+def condition_items(
+    prompts: Sequence[correctness.Prompt], condition: Condition
+) -> list[tuple[correctness.Prompt, int]]:
+    """(prompt, copy) for every output of a condition pass, in the order they are sent.
+
+    The prompts are cycled in prompt set order until there are at least batch_size * in_flight
+    outputs, and the count is rounded up so that every request carries a full batch.
+    """
+    if not prompts:
+        raise ValueError("a condition pass needs at least one prompt")
+    size = condition.batch_size
+    total = max(len(prompts), size * condition.in_flight)
+    total = -(-total // size) * size
+    return [(prompts[k % len(prompts)], k // len(prompts)) for k in range(total)]
+
+
 # Records
 
 
@@ -135,13 +210,20 @@ class _Shape(Exception):
     pass
 
 
-def _parse_choice(response: object) -> tuple[str, list[str], list[float | None], object]:
+def _choices(response: object) -> list:
     if not isinstance(response, dict) or not isinstance(response.get("choices"), list):
         raise _Shape("no choices list in the response")
-    choices = response["choices"]
+    return response["choices"]
+
+
+def _parse_choice(response: object) -> tuple[str, list[str], list[float | None], object]:
+    choices = _choices(response)
     if len(choices) != 1:
         raise _Shape(f"expected one choice, got {len(choices)}")
-    choice = choices[0]
+    return _choice_fields(choices[0])
+
+
+def _choice_fields(choice: object) -> tuple[str, list[str], list[float | None], object]:
     if not isinstance(choice, dict):
         raise _Shape("the choice is not a JSON object")
     text = choice.get("text")
@@ -173,14 +255,10 @@ def _prompt_tokens(response: dict) -> int | None:
     return value
 
 
-def record_from_response(prompt: correctness.Prompt, response: object) -> dict:
-    """The record of one prompt from a parsed response body. A body in the wrong shape is a failure."""
-    try:
-        text, tokens, values, finish_reason = _parse_choice(response)
-        token_hash = correctness.hash_tokens(tokens)
-        text_hash = correctness.hash_text(text)
-    except (_Shape, ValueError, TypeError) as error:
-        return failed_record(prompt, f"bad response: {error}")
+def _ok_record(prompt: correctness.Prompt, fields: tuple, prompt_tokens: int | None) -> dict:
+    text, tokens, values, finish_reason = fields
+    token_hash = correctness.hash_tokens(tokens)
+    text_hash = correctness.hash_text(text)
     return {
         **_base(prompt),
         "status": "ok",
@@ -192,8 +270,47 @@ def record_from_response(prompt: correctness.Prompt, response: object) -> dict:
         "text_hash": text_hash,
         "logprobs": values,
         "finish_reason": finish_reason,
-        "prompt_tokens": _prompt_tokens(response),
+        "prompt_tokens": prompt_tokens,
     }
+
+
+def record_from_response(prompt: correctness.Prompt, response: object) -> dict:
+    """The record of one prompt from a parsed response body. A body in the wrong shape is a failure."""
+    try:
+        return _ok_record(prompt, _parse_choice(response), _prompt_tokens(response))
+    except (_Shape, ValueError, TypeError) as error:
+        return failed_record(prompt, f"bad response: {error}")
+
+
+def records_from_batch(prompts: Sequence[correctness.Prompt], response: object) -> list[dict]:
+    """The records of one request of a condition pass, one per prompt, in the order of `prompts`.
+
+    A batch of one is read like a reference response. A larger batch needs one choice per prompt,
+    each index once; otherwise every prompt of the batch is a failed record.
+    """
+    if len(prompts) == 1:
+        return [record_from_response(prompts[0], response)]
+    try:
+        choices = _choices(response)
+        if len(choices) != len(prompts):
+            raise _Shape(f"expected {len(prompts)} choices, got {len(choices)}")
+        by_index: dict[int, object] = {}
+        for choice in choices:
+            index = choice.get("index") if isinstance(choice, dict) else None
+            if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(prompts):
+                raise _Shape(f"choice index must be an integer from 0 to {len(prompts) - 1}, got {index!r}")
+            if index in by_index:
+                raise _Shape(f"choice index {index} appears twice")
+            by_index[index] = choice
+    except _Shape as error:
+        return [failed_record(prompt, f"bad response: {error}") for prompt in prompts]
+    records = []
+    for index, prompt in enumerate(prompts):
+        try:
+            records.append(_ok_record(prompt, _choice_fields(by_index[index]), None))
+        except (_Shape, ValueError, TypeError) as error:
+            records.append(failed_record(prompt, f"bad response: {error}"))
+    return records
 
 
 # Sending
@@ -250,6 +367,57 @@ def reference_pass(
     return records
 
 
+def condition_pass(
+    url: str,
+    prompts: Sequence[correctness.Prompt],
+    settings: Settings,
+    condition: Condition,
+    timeout: float = DEFAULT_TIMEOUT_S,
+    between: Callable[[], None] | None = None,
+) -> tuple[list[dict], dict]:
+    """Send the prompts under one condition. Returns the records and what the client observed.
+
+    With one request in flight the requests go one after another and `between` runs before each,
+    as in the reference pass. With more, up to in_flight requests are open at once and `between`
+    is not used.
+    """
+    items = condition_items(prompts, condition)
+    size = condition.batch_size
+    batches = [items[start : start + size] for start in range(0, len(items), size)]
+    results: list[list[dict]] = [[] for _ in batches]
+    lock = threading.Lock()
+    count = {"open": 0, "max": 0}
+
+    def run(number: int) -> None:
+        batch = batches[number]
+        batch_prompts = [prompt for prompt, _ in batch]
+        with lock:
+            count["open"] += 1
+            count["max"] = max(count["max"], count["open"])
+        try:
+            response = send(url, batch_body([p.prompt for p in batch_prompts], settings), timeout)
+            records = records_from_batch(batch_prompts, response)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            records = [failed_record(prompt, _describe(error)) for prompt in batch_prompts]
+        finally:
+            with lock:
+                count["open"] -= 1
+        results[number] = [
+            {**record, "copy": copy, "request": number} for record, (_, copy) in zip(records, batch, strict=True)
+        ]
+
+    if condition.in_flight == 1:
+        for number in range(len(batches)):
+            if between is not None:
+                between()
+            run(number)
+    else:
+        with ThreadPoolExecutor(max_workers=condition.in_flight) as pool:
+            list(pool.map(run, range(len(batches))))
+    records = [record for batch in results for record in batch]
+    return records, {"requests": len(batches), "max_in_flight": count["max"]}
+
+
 # The result file
 
 
@@ -260,24 +428,38 @@ def result_document(
     engine: dict,
     started_at: str | None = None,
     finished_at: str | None = None,
+    condition: Condition | None = None,
+    observed: dict | None = None,
 ) -> dict:
-    """The result file of a reference pass. The records must cover the prompt set, in order."""
-    expected = [p.id for p in correctness.load_prompt_set(prompt_set)]
-    if [r["id"] for r in records] != expected:
+    """The result file of a pass: the reference pass when `condition` is None, else a condition pass.
+
+    The records must cover the prompt set in order (reference) or follow condition_items (condition).
+    """
+    prompts = correctness.load_prompt_set(prompt_set)
+    if condition is None:
+        expected = [(p.id, None) for p in prompts]
+        got = [(r["id"], None) for r in records]
+    else:
+        expected = [(p.id, copy) for p, copy in condition_items(prompts, condition)]
+        got = [(r["id"], r.get("copy")) for r in records]
+    if got != expected:
         raise ValueError(f"the records do not cover prompt set {prompt_set!r} in order")
     ok = sum(1 for r in records if r["status"] == "ok")
-    return {
+    doc = {
         "format": FORMAT,
-        "pass": "reference",
-        "condition": {"batch_size": 1, "in_flight": 1},
+        "pass": "reference" if condition is None else "condition",
+        "condition": {"batch_size": 1, "in_flight": 1} if condition is None else condition.record(),
         "prompt_set": correctness.prompt_set_record(prompt_set),
         "settings": settings.record(),
         "engine": dict(engine),
         "started_at": started_at,
         "finished_at": finished_at,
-        "summary": {"prompts": len(records), "ok": ok, "failed": len(records) - ok},
-        "records": list(records),
     }
+    if condition is not None:
+        doc["observed"] = dict(observed or {})
+    doc["summary"] = {"prompts": len(records), "ok": ok, "failed": len(records) - ok}
+    doc["records"] = list(records)
+    return doc
 
 
 def _now() -> str:
@@ -288,6 +470,47 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
     ref = sub.add_parser("reference", help="send every prompt alone and write the reference result file")
+    cond = sub.add_parser("condition", help="send the prompts under one condition and write its result file")
+    cond.add_argument("--batch-size", type=int, required=True, help="prompts per request")
+    cond.add_argument("--in-flight", type=int, required=True, help="requests open at once")
+    for parser in (ref, cond):
+        _common_arguments(parser)
+    args = ap.parse_args(argv)
+
+    settings = Settings(model=args.model, max_tokens=args.max_tokens, temperature=args.temperature, seed=args.seed)
+    prompts = correctness.load_prompt_set(args.prompt_set)
+    engine = {"name": args.engine, "version": args.engine_version, "mode": args.mode}
+    started = _now()
+    if args.command == "reference":
+        records = reference_pass(args.url, prompts, settings, timeout=args.timeout)
+        doc = result_document(records, args.prompt_set, settings, engine, started_at=started, finished_at=_now())
+    else:
+        try:
+            condition = Condition(args.batch_size, args.in_flight)
+        except ValueError as error:
+            ap.error(str(error))
+        records, observed = condition_pass(args.url, prompts, settings, condition, timeout=args.timeout)
+        doc = result_document(
+            records,
+            args.prompt_set,
+            settings,
+            engine,
+            started_at=started,
+            finished_at=_now(),
+            condition=condition,
+            observed=observed,
+        )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    summary = doc["summary"]
+    print(
+        f"{args.command} pass {doc['condition']}: {summary['ok']} ok, {summary['failed']} failed, "
+        f"of {summary['prompts']}; wrote {args.out}"
+    )
+    return 0 if summary["failed"] == 0 else 1
+
+
+def _common_arguments(ref: argparse.ArgumentParser) -> None:
     ref.add_argument("--url", required=True, help="engine base URL, for example http://127.0.0.1:8000")
     ref.add_argument("--model", required=True, help="model name the engine serves")
     ref.add_argument("--max-tokens", type=int, default=64)
@@ -299,19 +522,6 @@ def main(argv: list[str] | None = None) -> int:
     ref.add_argument("--engine-version", default=None, help="engine version to record")
     ref.add_argument("--mode", default=None, help="engine mode to record, for example default")
     ref.add_argument("--out", type=Path, required=True, help="result file to write")
-    args = ap.parse_args(argv)
-
-    settings = Settings(model=args.model, max_tokens=args.max_tokens, temperature=args.temperature, seed=args.seed)
-    prompts = correctness.load_prompt_set(args.prompt_set)
-    engine = {"name": args.engine, "version": args.engine_version, "mode": args.mode}
-    started = _now()
-    records = reference_pass(args.url, prompts, settings, timeout=args.timeout)
-    doc = result_document(records, args.prompt_set, settings, engine, started_at=started, finished_at=_now())
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    summary = doc["summary"]
-    print(f"reference pass: {summary['ok']} ok, {summary['failed']} failed, of {summary['prompts']}; wrote {args.out}")
-    return 0 if summary["failed"] == 0 else 1
 
 
 if __name__ == "__main__":
