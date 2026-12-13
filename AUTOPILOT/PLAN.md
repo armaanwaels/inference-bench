@@ -354,7 +354,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   request is recorded as a failure, never as a match. The mock counts a request out of "in
   flight" only after its last byte is sent (Dec 8 edit), so a test that sends one request at a
   time to a mock with an in-flight fault waits for `in_flight == 0` between requests.
-- [ ] **17. Conditions and comparison. Request: repeats r04.** Run the same prompts at batch sizes
+- [x] **17. Conditions and comparison. Request: repeats r04.** Code done Dec 13, 2026. The day's
+  request was a smoke request, refused at the token check (see the Dec 13 edit), so r01 to r04
+  still wait. Run the same prompts at batch sizes
   1, 4 and 16 and at 1, 8 and 32 requests in flight. Compare every output with the reference.
   Report mismatches per condition with the first differing position. Test: the clean mock gives
   zero mismatches, the mock with the batch fault is caught, and the report names the right
@@ -599,3 +601,15 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   whether a long prompt is too close to the context. The comparison and the largest logprob gap
   are left to slice 17, which reads these files. The Dec 12 smoke request was refused at the
   token check, for the sixth day. No slice was added or removed, and the end date did not move.
+- **Dec 13, 2026 (slice 17).** Slice 17's code is in. `bench/correctness_client.py` has the
+  command `condition` (`--batch-size`, `--in-flight`) and the planned conditions `b4-f1`,
+  `b16-f1`, `b1-f8` and `b1-f32`. The prompt set has 14 prompts, fewer than some conditions need,
+  so a condition pass sends the prompts in order and then again from the start until every batch
+  is full and the window can be filled (16 outputs at batch 16, 32 at 32 in flight); each record
+  says which copy it is and which request carried it. A batch response is matched to prompts by
+  choice index. `bench/correctness_compare.py` compares condition files with the reference file
+  and refuses files that differ in prompt set, settings or engine. Comparison format
+  `correctness-comparison-v1`. The mock now listens with a backlog of 256: with the socketserver
+  default of 5, a burst of 32 requests got connection resets. The Dec 13 smoke request was refused
+  at the token check, for the seventh day. No slice was added or removed, and the end date did not
+  move.

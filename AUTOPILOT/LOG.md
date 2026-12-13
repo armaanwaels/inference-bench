@@ -27,6 +27,13 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 13, 2026. STILL NEEDED (seventh day): the Modal secrets are still not Modal tokens.** The
+  Dec 13 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 to Dec 12
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project: repeats r01 to r04 are all waiting, and the first correctness
+  request (slice 22, due Dec 18) will wait too. The fix is the one in the Dec 8 notice below.
+
 - **Dec 12, 2026. STILL NEEDED (sixth day): the Modal secrets are still not Modal tokens.** The
   Dec 12 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 to Dec 11
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1309,5 +1316,89 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
   the one thing blocking GPU runs, now for the sixth day.
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
+  can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 17) needs this.
+
+
+## Dec 13, 2026: slice 17 (conditions and comparison; new smoke request)
+
+**Actions result of the last push**
+
+- Run 49039753393, workflow `test`, on `autopilot` at 1070e2b (Dec 12 log): concluded success.
+- Run 49039753373, workflow `loadgen-mock`, on `autopilot` at 1070e2b: concluded success.
+- The Dec 12 `gpu-run` run 49039353224 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:18 UTC, so the request went first. The suite passed on 1070e2b plus the
+  request file (512 passed, 8 skipped, Python 3.11), and the local budget check
+  (`python bench/gpu_request.py check`) said go: estimate and worst case 0.2222 dollars, ledger
+  total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-13-smoke.json` (kind `smoke`, limit 30 minutes) in commit 2a697f3.
+- Run 49177914287, workflow `gpu-run`, on 2a697f3: concluded failure, as expected for a refusal.
+  Started 23:18:43 UTC, ended 23:19:21 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed b6ee90a with the run record `results/runs/2026-12-13-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 2a697f3: concluded success (runs 49177914280 and 49177914252).
+
+**Slice 17 done (code; its request r04 waits behind the smoke check)**
+
+- `bench/correctness_client.py`: new command `condition --batch-size B --in-flight F`, the planned
+  conditions `b4-f1`, `b16-f1`, `b1-f8`, `b1-f32`, and the condition pass. Batches go as a prompt
+  list in one request; with more than one in flight, up to F requests are open at once and the
+  client records the most it had open. The 14 prompts are cycled so every batch is full and the
+  window can be filled; each record has `copy` and `request`. Batch choices are matched to prompts
+  by `index`; a batch response in the wrong shape fails every prompt of that request.
+  `prompt_tokens` is null above batch size 1 (the engine's count covers the whole batch).
+- New `bench/correctness_compare.py`: compares condition files with the reference file. Verdicts
+  per output: match, mismatch (with the first differing token position), failed, no_reference.
+  Only match counts. Largest logprob gap over the positions where tokens still agree, nulls
+  skipped. Files that differ in prompt set, settings or engine are refused (exit 2). Prints one
+  line per condition; exit 1 when a condition fails. Format `correctness-comparison-v1`.
+- `bench/mock_server.py`: listen backlog raised from the socketserver default of 5 to 256. Found
+  while testing: a burst of 32 requests got connection resets, which the comparison correctly
+  reported as failed requests, but which made the clean-mock test flaky.
+- Commit 5eaef33.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 13)**
+
+- Slice 17 marked done. No slice added or removed; end date still Jan 2, 2027.
+
+**Tests**
+
+- New `tests/test_correctness_conditions.py`, 41 tests, written first and seen failing (module
+  missing). They cover: the condition list and its checks; cycling and full batches; a batch of
+  one is a plain request; copy and request numbers; the client reaching 8 in flight; bad batch
+  shapes; choices matched by index; the clean mock gives zero mismatches in every condition; the
+  batch size fault (from position 3, above batch 4) is caught in `b16-f1` only, at position 3,
+  for all 16 outputs; the in-flight fault (from position 2, above 16 in flight) is caught in
+  `b1-f32` at position 2 and not in `b1-f8`; failed requests and failed references are never
+  matches; logprob gaps on hand-made fixtures; refusal of unlike files; the text report and both
+  commands with their exit codes.
+- New test in `tests/test_mock_batch.py`: 64 connections at once all get HTTP 200. Seen failing
+  three times out of three before the backlog change, passing after.
+- The new conditions tests were run 8 times in a row after the fix: all passed each time.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 554 passed, 8 skipped.
+- `uv run pytest -q`: 554 passed, 8 skipped (this run's default Python was 3.11.18).
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 35 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 18: order and background traffic (shuffled order with a recorded seed, background requests
+  of other lengths, two reference passes in two fresh server processes, the first request of each
+  process recorded as cold). The day's request is a new smoke request if the secrets are still
+  wrong, or r01 if one has succeeded.
+- Dec 17 rule check: `UPSTREAM.md` lists three candidates with reproduction steps (commands, not
+  yet run for this project), so no notice is needed yet.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
+  the one thing blocking GPU runs, now for the seventh day.
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
   can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 17) needs this.
