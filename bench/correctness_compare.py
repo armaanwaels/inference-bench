@@ -13,6 +13,19 @@ Each output of a condition pass is compared with the reference output of the sam
     failed        the request in the condition pass failed
     no_reference  the reference request for that prompt failed
 
+A second reference pass (--second-reference), run in a second fresh server process, tells
+"differs with batching" apart from "differs even alone":
+
+    restart       the second reference pass is compared with the first like a condition pass.
+                  A prompt that differs between them is unstable alone (vLLM 58899).
+    cold          in each reference pass that has a cold record (correctness_client.py
+                  --fresh-server), the cold record is compared with the warm record of the same
+                  prompt in that pass (vLLM 40896). "not_recorded" when the pass has none, which
+                  is not a failure; "no_reference" here means the warm request failed.
+
+A condition mismatch on an unstable prompt is listed under unstable_prompts, the rest under
+batching_prompts. Both still fail the condition: the gate is strict, the split is the diagnosis.
+
 Only "match" counts as a match. A condition passes when every output matches. The token hash is
 the verdict. The logprob gap is reported next to it: the largest absolute difference between the
 reference logprob and the condition logprob at the same position, over the positions where the
@@ -23,22 +36,32 @@ Comparison file format "correctness-comparison-v1" (one JSON object):
 
     format      "correctness-comparison-v1"
     reference   {"prompt_set", "settings", "engine", "summary"} of the reference pass
-    verdict     "pass" when every condition passes, else "fail"
+    verdict     "pass" when every condition passes and the stability check (if any) passes
+    stability   null without a second reference, else:
+                verdict, unstable_prompts (sorted ids),
+                restart {"verdict", "counts", "first_position", "mismatched_prompts",
+                "largest_logprob_gap", "records"} as for a condition,
+                cold: one entry per reference pass, {"pass" ("first" or "second"), "id",
+                "verdict" (match, mismatch, failed, no_reference or not_recorded),
+                "first_position", "logprob_gap"}
     conditions  one entry per condition file, in the order given:
                 condition {"batch_size", "in_flight", "name"} (name like "b16-f1"),
                 observed (as the condition file has it), verdict,
                 counts {"outputs", "match", "mismatch", "failed", "no_reference"},
                 first_position (smallest over the mismatches, or null), mismatched_prompts
-                (sorted ids), largest_logprob_gap (or null),
+                (sorted ids), largest_logprob_gap (or null), batching_prompts and
+                unstable_prompts (sorted ids, null without a second reference),
                 records: one per output, {"id", "copy", "request", "verdict", "first_position",
                 "logprob_gap"}
 
 Command:
 
-    python bench/correctness_compare.py REFERENCE CONDITION [CONDITION ...] [--out FILE]
+    python bench/correctness_compare.py REFERENCE [CONDITION ...] [--second-reference FILE] \
+        [--out FILE]
 
-It prints one line per condition. Exit 0 when every condition passes, 1 when one fails, 2 when the
-files cannot be read or compared.
+At least one condition file or a second reference is needed. It prints one line per condition,
+and with a second reference a restart line and one cold line per reference pass. Exit 0 when the
+verdict is pass, 1 when it is fail, 2 when the files cannot be read or compared.
 
 Standard library only.
 """
@@ -130,15 +153,54 @@ def compare_condition(reference: dict, other: dict) -> dict:
     }
 
 
-def comparison(reference: dict, others: Sequence[dict]) -> dict:
-    """Every condition file against the reference. Raises ValueError when they cannot be compared."""
-    if not others:
-        raise ValueError("there is no condition file to compare")
+def _cold_entry(label: str, doc: dict) -> dict:
+    cold = doc.get("cold")
+    if cold is None:
+        return {"pass": label, "id": None, "verdict": "not_recorded", "first_position": None, "logprob_gap": None}
+    warm = next((r for r in doc["records"] if r["id"] == cold["id"]), None)
+    result = compare_record(warm, cold)
+    return {"pass": label, **{key: result[key] for key in ("id", "verdict", "first_position", "logprob_gap")}}
+
+
+def stability(first: dict, second: dict) -> dict:
+    """Two reference passes from two fresh servers: do they agree, and does each cold request match."""
+    _check_comparable(first, second)
+    if second.get("pass") != "reference":
+        raise ValueError("the second reference file is not a reference pass")
+    restart = compare_condition(first, second)
+    del restart["condition"], restart["observed"]
+    cold = [_cold_entry("first", first), _cold_entry("second", second)]
+    cold_ok = all(c["verdict"] in ("match", "not_recorded") for c in cold)
+    return {
+        "verdict": "pass" if restart["verdict"] == "pass" and cold_ok else "fail",
+        "unstable_prompts": restart["mismatched_prompts"],
+        "restart": restart,
+        "cold": cold,
+    }
+
+
+def comparison(reference: dict, others: Sequence[dict], second_reference: dict | None = None) -> dict:
+    """Every condition file against the reference, and the stability check when a second reference is given.
+
+    Raises ValueError when there is nothing to compare or the files cannot be compared.
+    """
+    if not others and second_reference is None:
+        raise ValueError("there is nothing to compare: give a condition file or a second reference")
+    stable = None if second_reference is None else stability(reference, second_reference)
     conditions = [compare_condition(reference, other) for other in others]
+    for entry in conditions:
+        if stable is None:
+            entry["batching_prompts"] = entry["unstable_prompts"] = None
+        else:
+            unstable = set(stable["unstable_prompts"])
+            entry["batching_prompts"] = [p for p in entry["mismatched_prompts"] if p not in unstable]
+            entry["unstable_prompts"] = [p for p in entry["mismatched_prompts"] if p in unstable]
+    passed = all(c["verdict"] == "pass" for c in conditions) and (stable is None or stable["verdict"] == "pass")
     return {
         "format": FORMAT,
         "reference": {key: reference.get(key) for key in ("prompt_set", "settings", "engine", "summary")},
-        "verdict": "pass" if all(c["verdict"] == "pass" for c in conditions) else "fail",
+        "verdict": "pass" if passed else "fail",
+        "stability": stable,
         "conditions": conditions,
     }
 
@@ -161,33 +223,54 @@ def render(result: dict) -> str:
         f"seed {settings.get('seed')}",
         f"reference: {summary.get('ok')} ok, {summary.get('failed')} failed",
     ]
+    stable = result.get("stability")
+    if stable is not None:
+        lines.append(_counts_line("restart", stable["restart"]))
+        for cold in stable["cold"]:
+            line = f"cold {cold['pass']:<7} {cold['verdict']}"
+            if cold["id"] is not None:
+                line += f"  prompt {cold['id']}"
+            if cold["first_position"] is not None:
+                line += f"; first position {cold['first_position']}"
+            lines.append(line)
     for entry in result["conditions"]:
-        counts = entry["counts"]
-        line = (
-            f"{entry['condition']['name']:<8} {entry['verdict']}  {counts['outputs']} outputs: "
-            f"{counts['match']} match, {counts['mismatch']} mismatch, {counts['failed']} failed, "
-            f"{counts['no_reference']} no reference"
-        )
-        if entry["first_position"] is not None:
-            line += f"; first position {entry['first_position']}"
-        line += f"; largest logprob gap {_number(entry['largest_logprob_gap'])}"
-        if entry["mismatched_prompts"]:
-            line += "; prompts " + ", ".join(entry["mismatched_prompts"])
+        line = _counts_line(entry["condition"]["name"], entry)
+        if entry.get("unstable_prompts"):
+            line += "; also differ between the reference passes: " + ", ".join(entry["unstable_prompts"])
         lines.append(line)
     lines.append(f"verdict: {result['verdict']}")
     return "\n".join(lines)
 
 
+def _counts_line(name: str, entry: dict) -> str:
+    counts = entry["counts"]
+    line = (
+        f"{name:<8} {entry['verdict']}  {counts['outputs']} outputs: "
+        f"{counts['match']} match, {counts['mismatch']} mismatch, {counts['failed']} failed, "
+        f"{counts['no_reference']} no reference"
+    )
+    if entry["first_position"] is not None:
+        line += f"; first position {entry['first_position']}"
+    line += f"; largest logprob gap {_number(entry['largest_logprob_gap'])}"
+    if entry["mismatched_prompts"]:
+        line += "; prompts " + ", ".join(entry["mismatched_prompts"])
+    return line
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("reference", type=Path, help="result file of the reference pass")
-    ap.add_argument("conditions", type=Path, nargs="+", help="result files of condition passes")
+    ap.add_argument("conditions", type=Path, nargs="*", help="result files of condition passes")
+    ap.add_argument("--second-reference", type=Path, help="a second reference pass, from a second fresh server")
     ap.add_argument("--out", type=Path, help="comparison file to write")
     args = ap.parse_args(argv)
     try:
         reference = json.loads(args.reference.read_text(encoding="utf-8"))
         others = [json.loads(path.read_text(encoding="utf-8")) for path in args.conditions]
-        result = comparison(reference, others)
+        second = None
+        if args.second_reference is not None:
+            second = json.loads(args.second_reference.read_text(encoding="utf-8"))
+        result = comparison(reference, others, second_reference=second)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"correctness_compare: cannot compare: {error}", file=sys.stderr)
         return 2

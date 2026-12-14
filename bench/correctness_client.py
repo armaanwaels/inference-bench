@@ -33,6 +33,8 @@ Result file format "correctness-result-v1" (one JSON object):
     engine       {"name", "version", "mode"} as given by the caller, null when not given
     started_at   UTC time the pass started, ISO 8601, or null
     finished_at  UTC time the pass ended, ISO 8601, or null
+    cold         the cold request of a fresh server (see below), a record like those in records,
+                 or null when the pass did not start on a fresh server
     summary      {"prompts" (records), "ok", "failed"}
     records      one per prompt, in prompt set order:
                  id, bucket, status ("ok" or "failed"), error (null when ok),
@@ -41,12 +43,20 @@ Result file format "correctness-result-v1" (one JSON object):
                  token), finish_reason, prompt_tokens (usage.prompt_tokens as the engine
                  reports it, null when missing; a missing count is not a failure)
 
+A reference pass on a fresh server (--fresh-server: the engine was started just before the pass,
+and this client is the first to send it a completion request) sends the first prompt once more,
+alone, before the pass. That first request is the cold one; its record goes in "cold", and the
+records of the pass are all warm. bench/correctness_compare.py compares the cold record with the
+warm record of the same prompt (vLLM 40896), and two reference passes from two fresh servers with
+each other (vLLM 58899). The summary counts only the records of the pass.
+
 A condition pass uses the same format with these differences:
 
     pass         "condition"
     condition    {"batch_size": B, "in_flight": F}
     observed     {"requests": requests sent, "max_in_flight": the most requests the client had
                  open at once}
+    cold         not present
     records      one per output, in the order of condition_items, each with two more fields:
                  copy (0 for the first time a prompt is sent, then 1, 2, ...) and request
                  (the number of the request that carried it, from 0). prompt_tokens is null when
@@ -60,7 +70,7 @@ Commands:
 
     python bench/correctness_client.py reference --url http://127.0.0.1:8000 --model MODEL \\
         --max-tokens 64 --seed 0 --engine vllm --engine-version 0.20.2 --mode default \\
-        --out results/correctness/<name>.json
+        --out results/correctness/<name>.json [--fresh-server]
 
     python bench/correctness_client.py condition --batch-size 16 --in-flight 1 (other options as
         above) --out results/correctness/<name>.json
@@ -367,6 +377,24 @@ def reference_pass(
     return records
 
 
+def fresh_reference_pass(
+    url: str,
+    prompts: Sequence[correctness.Prompt],
+    settings: Settings,
+    timeout: float = DEFAULT_TIMEOUT_S,
+    between: Callable[[], None] | None = None,
+) -> tuple[dict, list[dict]]:
+    """The reference pass on a fresh server: the cold request (the first prompt, alone), then the pass.
+
+    Returns the cold record and the records of the pass. Only the first request a server serves is
+    cold, so this must be the first client to send the server a completion request.
+    """
+    if not prompts:
+        raise ValueError("a reference pass needs at least one prompt")
+    cold = reference_pass(url, prompts[:1], settings, timeout, between)[0]
+    return cold, reference_pass(url, prompts, settings, timeout, between)
+
+
 def condition_pass(
     url: str,
     prompts: Sequence[correctness.Prompt],
@@ -430,12 +458,19 @@ def result_document(
     finished_at: str | None = None,
     condition: Condition | None = None,
     observed: dict | None = None,
+    cold: dict | None = None,
 ) -> dict:
     """The result file of a pass: the reference pass when `condition` is None, else a condition pass.
 
     The records must cover the prompt set in order (reference) or follow condition_items (condition).
+    `cold` is the cold record of a reference pass on a fresh server, for the first prompt.
     """
     prompts = correctness.load_prompt_set(prompt_set)
+    if cold is not None:
+        if condition is not None:
+            raise ValueError("only a reference pass has a cold request")
+        if not prompts or cold.get("id") != prompts[0].id:
+            raise ValueError("the cold request must be the first prompt of the prompt set")
     if condition is None:
         expected = [(p.id, None) for p in prompts]
         got = [(r["id"], None) for r in records]
@@ -455,7 +490,9 @@ def result_document(
         "started_at": started_at,
         "finished_at": finished_at,
     }
-    if condition is not None:
+    if condition is None:
+        doc["cold"] = None if cold is None else dict(cold)
+    else:
         doc["observed"] = dict(observed or {})
     doc["summary"] = {"prompts": len(records), "ok": ok, "failed": len(records) - ok}
     doc["records"] = list(records)
@@ -470,6 +507,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
     ref = sub.add_parser("reference", help="send every prompt alone and write the reference result file")
+    ref.add_argument(
+        "--fresh-server",
+        action="store_true",
+        help="the engine was just started: send the first prompt once before the pass and record it as cold",
+    )
     cond = sub.add_parser("condition", help="send the prompts under one condition and write its result file")
     cond.add_argument("--batch-size", type=int, required=True, help="prompts per request")
     cond.add_argument("--in-flight", type=int, required=True, help="requests open at once")
@@ -482,8 +524,14 @@ def main(argv: list[str] | None = None) -> int:
     engine = {"name": args.engine, "version": args.engine_version, "mode": args.mode}
     started = _now()
     if args.command == "reference":
-        records = reference_pass(args.url, prompts, settings, timeout=args.timeout)
-        doc = result_document(records, args.prompt_set, settings, engine, started_at=started, finished_at=_now())
+        cold = None
+        if args.fresh_server:
+            cold, records = fresh_reference_pass(args.url, prompts, settings, timeout=args.timeout)
+        else:
+            records = reference_pass(args.url, prompts, settings, timeout=args.timeout)
+        doc = result_document(
+            records, args.prompt_set, settings, engine, started_at=started, finished_at=_now(), cold=cold
+        )
     else:
         try:
             condition = Condition(args.batch_size, args.in_flight)
@@ -503,11 +551,14 @@ def main(argv: list[str] | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     summary = doc["summary"]
+    if doc.get("cold") is not None:
+        print(f"cold request {doc['cold']['id']}: {doc['cold']['status']}")
     print(
         f"{args.command} pass {doc['condition']}: {summary['ok']} ok, {summary['failed']} failed, "
         f"of {summary['prompts']}; wrote {args.out}"
     )
-    return 0 if summary["failed"] == 0 else 1
+    cold_failed = doc.get("cold") is not None and doc["cold"]["status"] != "ok"
+    return 0 if summary["failed"] == 0 and not cold_failed else 1
 
 
 def _common_arguments(ref: argparse.ArgumentParser) -> None:

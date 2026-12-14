@@ -15,8 +15,10 @@ usage when stream_options.include_usage is set, then "data: [DONE]".
 A script file can set timing (time to first token, time per token, a slowdown factor) and faults
 on chosen requests: an HTTP 500, a missing usage frame, a stream with no text, or a stream cut off
 early. It can also set a batch fault: output that changes from a chosen token position on when the
-batch size or the number of requests in flight passes a limit. The format is in the docstring of
-parse_script.
+batch size or the number of requests in flight passes a limit, a restart fault: output that
+depends on the server process (its `instance`) from a chosen position on, and a cold fault: the
+first request a process serves differs from a chosen position on. The format is in the docstring
+of parse_script.
 
 Standard library only. It listens on 127.0.0.1.
 """
@@ -26,6 +28,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import secrets
 import sys
 import threading
 import time
@@ -58,7 +61,16 @@ class ScriptError(ValueError):
 
 
 FAULT_KINDS = ("http_500", "no_usage", "empty_stream", "cut_stream")
-_SCRIPT_KEYS = {"ttft_ms", "per_token_ms", "slowdown", "tokens_per_chunk", "faults", "batch_fault"}
+_SCRIPT_KEYS = {
+    "ttft_ms",
+    "per_token_ms",
+    "slowdown",
+    "tokens_per_chunk",
+    "faults",
+    "batch_fault",
+    "restart_fault",
+    "cold_fault",
+}
 _BATCH_FAULT_KEYS = {"from_position", "batch_size_above", "in_flight_above"}
 
 
@@ -99,6 +111,8 @@ class Script:
     tokens_per_chunk: int | None = None
     faults: Mapping[int, Fault] = field(default_factory=dict)
     batch_fault: BatchFault | None = None
+    restart_from: int | None = None  # restart_fault: output depends on the instance from here on
+    cold_from: int | None = None  # cold_fault: the first request differs from here on
 
     def token_ready_s(self, position: int) -> float:
         """Seconds after the request arrived at which output token number `position` is ready."""
@@ -139,7 +153,9 @@ def parse_script(raw: object) -> Script:
             {"kind": "empty_stream", "requests": [4]},
             {"kind": "cut_stream", "requests": [6], "after_frames": 2}
           ],
-          "batch_fault": {"from_position": 3, "batch_size_above": 4, "in_flight_above": 8}
+          "batch_fault": {"from_position": 3, "batch_size_above": 4, "in_flight_above": 8},
+          "restart_fault": {"from_position": 2},
+          "cold_fault": {"from_position": 5}
         }
 
     Requests are numbered from 1 in the order the server accepts them. Only completion requests
@@ -156,6 +172,11 @@ def parse_script(raw: object) -> Script:
                  that arrived while more than in_flight_above completion requests were being
                  served (itself included). Set at least one limit. The count in flight is taken
                  when the request is accepted, so requests sent one at a time are always clean.
+    restart_fault every output token from from_position on depends on the server's instance
+                 number, so two processes with different instances disagree from there on, while
+                 one process always gives the same output (vLLM 58899).
+    cold_fault   the first completion request the process numbers gets output that differs from
+                 the clean output from from_position on. Later requests are clean (vLLM 40896).
     """
     if not isinstance(raw, dict):
         raise ScriptError("the script must be a JSON object")
@@ -200,7 +221,24 @@ def parse_script(raw: object) -> Script:
         tokens_per_chunk=tokens_per_chunk,
         faults=faults,
         batch_fault=_parse_batch_fault(raw["batch_fault"]) if "batch_fault" in raw else None,
+        restart_from=_parse_position_fault(raw, "restart_fault"),
+        cold_from=_parse_position_fault(raw, "cold_fault"),
     )
+
+
+def _parse_position_fault(raw: dict, key: str) -> int | None:
+    """from_position of a fault that has nothing else to set, or None when the script has no such fault."""
+    if key not in raw:
+        return None
+    entry, where = raw[key], f"{key}: "
+    if not isinstance(entry, dict):
+        raise ScriptError(f"{where}must be a JSON object")
+    unknown = sorted(set(entry) - {"from_position"})
+    if unknown:
+        raise ScriptError(f"{where}unknown keys: {', '.join(unknown)}")
+    if "from_position" not in entry:
+        raise ScriptError(f"{where}from_position is required")
+    return _script_count(entry, "from_position", 0, where)
 
 
 def _parse_batch_fault(entry: object) -> BatchFault:
@@ -236,11 +274,22 @@ def _sleep_until(deadline: float) -> None:
         time.sleep(remaining)
 
 
-def generate_tokens(prompt: str, seed: int, count: int, diverge_from: int | None = None) -> list[str]:
+def generate_tokens(
+    prompt: str,
+    seed: int,
+    count: int,
+    diverge_from: int | None = None,
+    restart_from: int | None = None,
+    instance: int = 0,
+) -> list[str]:
     """The output tokens for a request. A pure function of (prompt, seed, position).
 
     With diverge_from set, every token from that position on is a different token from the clean
-    one, still a pure function of the same inputs. That is the output of the batch fault.
+    one, still a pure function of the same inputs. That is the output of the batch and cold faults.
+
+    With restart_from set, every token from that position on is moved by a step that depends only
+    on `instance`, so two instances whose numbers differ modulo len(VOCAB) - 1 disagree at every
+    such position. That is the output of the restart fault.
     """
     tokens = []
     for position in range(count):
@@ -249,6 +298,8 @@ def generate_tokens(prompt: str, seed: int, count: int, diverge_from: int | None
         if diverge_from is not None and position >= diverge_from:
             # A step of 1 to len(VOCAB) - 1 words never lands on the clean word.
             index = (index + 1 + int.from_bytes(digest[8:16], "big") % (len(VOCAB) - 1)) % len(VOCAB)
+        if restart_from is not None and position >= restart_from:
+            index = (index + 1 + instance % (len(VOCAB) - 1)) % len(VOCAB)
         tokens.append(" " + VOCAB[index])
     return tokens
 
@@ -305,10 +356,18 @@ class Completion:
             raise ValueError("tokens is only defined for a request with one prompt")
         return self.outputs[0]
 
-    def with_outputs(self, diverge_from: int | None = None, empty: bool = False) -> Completion:
-        """The same request with its output made again: diverged by the batch fault, or empty."""
+    def with_outputs(
+        self,
+        diverge_from: int | None = None,
+        empty: bool = False,
+        restart_from: int | None = None,
+        instance: int = 0,
+    ) -> Completion:
+        """The same request with its output made again: changed by the faults, or empty."""
         outputs = tuple(
-            () if empty else tuple(generate_tokens(prompt, self.seed, self.max_tokens, diverge_from))
+            ()
+            if empty
+            else tuple(generate_tokens(prompt, self.seed, self.max_tokens, diverge_from, restart_from, instance))
             for prompt in self.prompts
         )
         return replace(self, outputs=outputs)
@@ -572,9 +631,18 @@ class _Handler(BaseHTTPRequestHandler):
             if fault is not None and fault.kind == "http_500":
                 self._send_error(500, "scripted fault: http_500")
                 return
+            starts = []
             batch = script.batch_fault
             if batch is not None and batch.applies(len(completion.prompts), in_flight):
-                completion = completion.with_outputs(diverge_from=batch.from_position)
+                starts.append(batch.from_position)
+            if script.cold_from is not None and number == 1:
+                starts.append(script.cold_from)
+            if starts or script.restart_from is not None:
+                completion = completion.with_outputs(
+                    diverge_from=min(starts) if starts else None,
+                    restart_from=script.restart_from,
+                    instance=self.server.instance,
+                )
             if fault is not None and fault.kind == "empty_stream":
                 completion = completion.with_outputs(empty=True)
             if completion.stream:
@@ -596,7 +664,9 @@ class MockServer:
 
     Port 0 asks the operating system for a free port, which is what tests should use.
     tokens_per_chunk is how many tokens one stream frame carries. It can come from the script
-    instead, but not from both. script sets timing and faults, see parse_script.
+    instead, but not from both. script sets timing and faults, see parse_script. instance stands
+    for the server process: the restart fault makes output depend on it. A new server gets a
+    random instance unless one is given, so two servers act like two processes.
     """
 
     def __init__(
@@ -605,8 +675,13 @@ class MockServer:
         port: int = 0,
         tokens_per_chunk: int | None = None,
         script: Script | None = None,
+        instance: int | None = None,
     ):
         script = script or Script()
+        if instance is None:
+            instance = secrets.randbelow(2**31)
+        if isinstance(instance, bool) or not isinstance(instance, int) or instance < 0:
+            raise ValueError("instance must be an integer of at least 0")
         if tokens_per_chunk is not None and script.tokens_per_chunk is not None:
             raise ValueError("tokens_per_chunk is set both here and in the script")
         if tokens_per_chunk is None:
@@ -618,6 +693,7 @@ class MockServer:
         self._httpd.model = model
         self._httpd.tokens_per_chunk = tokens_per_chunk
         self._httpd.script = script
+        self._httpd.instance = instance
         self._httpd.completions_seen = 0
         self._httpd.in_flight = 0
         lock = threading.Lock()
@@ -641,6 +717,11 @@ class MockServer:
     def completions_seen(self) -> int:
         """Completion requests that passed the checks and got a number, so far."""
         return self._httpd.completions_seen
+
+    @property
+    def instance(self) -> int:
+        """The number that stands for this server process (see the restart fault)."""
+        return self._httpd.instance
 
     @property
     def in_flight(self) -> int:
@@ -692,12 +773,19 @@ def main() -> None:
         help=f"tokens in one stream frame, at least 1 (default {DEFAULT_TOKENS_PER_CHUNK})",
     )
     ap.add_argument("--script", help="JSON file with timing and faults, see parse_script")
+    ap.add_argument("--instance", type=int, default=None, help="process number for the restart fault (default random)")
     args = ap.parse_args()
     if args.tokens_per_chunk is not None and args.tokens_per_chunk < 1:
         ap.error("--tokens-per-chunk must be at least 1")
     try:
         script = load_script(args.script) if args.script else Script()
-        server = MockServer(model=args.model, port=args.port, tokens_per_chunk=args.tokens_per_chunk, script=script)
+        server = MockServer(
+            model=args.model,
+            port=args.port,
+            tokens_per_chunk=args.tokens_per_chunk,
+            script=script,
+            instance=args.instance,
+        )
     except (OSError, ValueError) as error:
         print(f"mock_server: {error}", file=sys.stderr)
         sys.exit(2)
