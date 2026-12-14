@@ -7,9 +7,9 @@ Smaller edits made by later slices are listed in "Edits after the Nov 26 revisio
 end.
 
 One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
-(13a and 13b), so from slice 13b on, slice N lands on Nov 26 plus N days, and slice 37 lands on
-Jan 2, 2027, inside the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every
-lost day moves the end date by one day.
+(13a and 13b), and slice 18 on Dec 14 (18a and 18b), so from slice 18b on, slice N lands on
+Nov 26 plus N + 1 days, and slice 37 lands on Jan 3, 2027, inside the allowed window (not before
+Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -124,7 +124,7 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 |---|---|---|---|
 | smoke | 12 | Does the workflow build, reach Modal, commit files and write the ledger | no GPU, about a cent of CPU |
 | repeats r01 | 13b | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
-| repeats r02, r03, r04, r05 | 14, 16, 17, 18 | More passes for the intervals, one pass per request | 0.55 dollars each |
+| repeats r02, r03, r04, r05 | 14, 16, 17, 18b | More passes for the intervals, one pass per request | 0.55 dollars each |
 | correctness, vLLM | 22 | Does output change with batch size, in default and batch-invariant mode, on the pin and on one current release | set in slice 20, at most 1.24 dollars a request |
 | correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on one current release | set in slice 20, at most 1.24 dollars a request |
 | candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
@@ -361,13 +361,17 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   Report mismatches per condition with the first differing position. Test: the clean mock gives
   zero mismatches, the mock with the batch fault is caught, and the report names the right
   condition and position.
-- [ ] **18. Order and background traffic. Request: repeats r05.** Shuffle prompt order with a
-  recorded seed and add background requests of other lengths, so the batch around a prompt changes.
-  Run the reference pass twice, to tell "differs from run to run even alone" apart from "differs
-  with batching". The two reference passes run in two fresh server processes, so a change across
-  restarts shows (vLLM 58899), and the first request of each process is recorded as cold, so a
-  cold request that differs from its warm repeats shows (vLLM 40896). Test: these cases are told
-  apart on scripted mock faults.
+- [x] **18a. Two reference passes and cold requests.** Code done Dec 14, 2026 (split from slice
+  18 under rule 9). The day's request was a smoke request, refused at the token check (see the
+  Dec 14 edit), so r01 to r04 still wait. Run the reference pass twice, to tell "differs from run
+  to run even alone" apart from "differs with batching". The two reference passes run in two
+  fresh server processes, so a change across restarts shows (vLLM 58899), and the first request
+  of each process is recorded as cold, so a cold request that differs from its warm repeats shows
+  (vLLM 40896). Test: these cases are told apart on scripted mock faults.
+- [ ] **18b. Order and background traffic. Request: repeats r05.** Shuffle prompt order with a
+  recorded seed and add background requests of other lengths, so the batch around a prompt
+  changes. Test: a scripted mock fault that depends on the neighbours of a request is caught
+  with background traffic and not without, and the seed reproduces the order.
 - [ ] **19. Sampling settings.** Two profiles: greedy (temperature 0) and seeded sampling
   (temperature above 0 with a fixed seed). The exact request fields per engine come from the docs
   read in the scout slices. Slice 15 found that SGLang 0.5.23 drops the seed outside its
@@ -396,7 +400,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   repository's correctness suite, so the workflow can run them, on the releases chosen in
   slice 20. Check the Dec 17 rule early.
 - [ ] **22. Modal entry point for correctness. Request: correctness, vLLM.** An entry point that
-  starts an engine in each mode, runs the correctness client next to it and writes
+  starts an engine in each mode (twice per mode, one fresh process for each of the two reference
+  passes, both with `--fresh-server`, slice 18a), runs the correctness client next to it and writes
   `results/correctness/<engine>-<mode>.json`. Nothing launches without `--confirm`. The run
   driver learns the request kind. Test: argument building and file naming. The request covers
   vLLM in default and batch-invariant mode.
@@ -472,7 +477,7 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 3. Choose the upstream issue from `UPSTREAM.md`, then write and submit the patch himself.
 4. Optional: compare `results/SPEND.md` with the Modal billing page now and then.
 5. Pause or delete the scheduled task when the plan is done, at the latest Jan 25, 2027.
-6. Optional, before slice 20 (due Dec 15, 2026 with no lost days): decide whether the engine pins
+6. Optional, before slice 20 (due Dec 17, 2026 with no lost days): decide whether the engine pins
    should move. The plan as written keeps them and runs the correctness suite on a current
    release as well. See "Facts confirmed on Nov 27, 2026".
 
@@ -613,3 +618,20 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   default of 5, a burst of 32 requests got connection resets. The Dec 13 smoke request was refused
   at the token check, for the seventh day. No slice was added or removed, and the end date did not
   move.
+- **Dec 14, 2026 (slice 18a).** Slice 18 held four parts (shuffled order, background traffic, two
+  fresh-server reference passes, cold requests), more than a 15 minute review, so under rule 9 it
+  was split: 18a (two reference passes and cold requests) was done today, and 18b (order and
+  background traffic) is next and carries request r05. One slice was added, and the end date moved
+  from Jan 2 to Jan 3, 2027. What 18a added: `correctness_client.py reference --fresh-server`
+  sends the first prompt once more before the pass and keeps that record in a new `cold` field of
+  the reference file (null otherwise; the format name stays `correctness-result-v1`, since the
+  field is new and optional). `correctness_compare.py --second-reference FILE` compares a second
+  reference pass with the first (restart line) and each cold record with its warm repeat (cold
+  lines); a condition mismatch on a prompt that also differs between the reference passes is
+  listed under `unstable_prompts`, the rest under `batching_prompts`. Both still fail the
+  condition: the gate stays strict, the split is the diagnosis. The mock has two new faults,
+  `restart_fault` (output from a position on depends on the server's `instance` number) and
+  `cold_fault` (the first request a process serves differs from a position on). Slice 22's
+  Modal entry point must start each engine twice, once per reference pass, and pass
+  `--fresh-server` to both. The Dec 14 smoke request was refused at the token check, for the
+  eighth day.

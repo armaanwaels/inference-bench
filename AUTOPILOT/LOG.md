@@ -27,6 +27,14 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 14, 2026. STILL NEEDED (eighth day): the Modal secrets are still not Modal tokens.** The
+  Dec 14 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 to Dec 13
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project: repeats r01 to r04 are all waiting, and the first correctness
+  request (slice 22, now due Dec 19 after today's split) will wait too. The fix is the one in the
+  Dec 8 notice below.
+
 - **Dec 13, 2026. STILL NEEDED (seventh day): the Modal secrets are still not Modal tokens.** The
   Dec 13 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 to Dec 12
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1402,3 +1410,91 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   the one thing blocking GPU runs, now for the seventh day.
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
   can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 17) needs this.
+
+## Dec 14, 2026: slice 18a (two reference passes and cold requests; new smoke request)
+
+**Actions result of the last push**
+
+- Run 49178884542, workflow `test`, on `autopilot` at ce235d4 (Dec 13 log): concluded success.
+- Run 49178884583, workflow `loadgen-mock`, on `autopilot` at ce235d4: concluded success.
+- The Dec 13 `gpu-run` run 49177914287 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:18 UTC, so the request went first. The suite passed on ce235d4 plus the
+  request file (555 passed, 8 skipped, Python 3.11), and the local budget check
+  (`python bench/gpu_request.py check`) said go: estimate and worst case 0.2222 dollars, ledger
+  total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-14-smoke.json` (kind `smoke`, limit 30 minutes) in commit ae568c0.
+- Run 49417994660, workflow `gpu-run`, on ae568c0: concluded failure, as expected for a refusal.
+  Started 23:18:40 UTC, ended 23:19:14 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed 728887e with the run record `results/runs/2026-12-14-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on ae568c0: concluded success (runs 49417994615 and 49417994653).
+
+**Slice 18 split; slice 18a done (code only, no request of its own)**
+
+- Slice 18 had four parts, more than a 15 minute review, so it was split under rule 9: 18a (two
+  reference passes and cold requests) today, 18b (shuffled order and background traffic, with
+  request r05) next.
+- `bench/correctness_client.py`: `reference --fresh-server` sends the first prompt once more,
+  alone, before the pass, and keeps that record in a new `cold` field of the reference file
+  (null without the flag). New function `fresh_reference_pass`. A failed cold request makes the
+  command exit 1.
+- `bench/correctness_compare.py`: `--second-reference FILE` adds a `stability` section: the second
+  reference pass compared with the first (restart line, vLLM 58899) and each cold record compared
+  with the warm record of the same prompt (cold lines, vLLM 40896; `not_recorded` when a pass has
+  no cold record, which is not a failure). Condition mismatches are split into
+  `batching_prompts` and `unstable_prompts` (null without a second reference). The verdict is
+  fail when a condition or the stability check fails. Condition files are now optional when a
+  second reference is given; with neither the command exits 2.
+- `bench/mock_server.py`: new script faults `restart_fault` (output from a position on depends on
+  the server's `instance` number; one process is always consistent with itself) and
+  `cold_fault` (the first request a process serves differs from a position on). `MockServer`
+  takes `instance` (random when not given) and the command takes `--instance`.
+- Commit cc20413 locally, pushed as 4d662a0 after rebasing on the workflow's 728887e.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 14)**
+
+- Slice 18 split into 18a (done) and 18b. One slice added; end date moved from Jan 2 to
+  Jan 3, 2027, still inside the window. Request r05 now goes with 18b. Slice 22 now says each
+  engine mode is started twice, once per reference pass, both with `--fresh-server`. Armaan's
+  optional pin decision is now due before slice 20 on Dec 17.
+
+**Tests**
+
+- New `tests/test_correctness_stability.py`, 27 tests, written first and seen failing (22 failed;
+  the 5 script refusal cases passed early only because the new keys were unknown then). They
+  cover: the restart fault differs between instances from its position and is stable within one
+  process and across processes with the same instance; the cold fault changes only the first
+  request; bad fault entries are refused; a fresh reference pass sends one extra request; the
+  `cold` field and its checks; two clean processes pass; a restart fault shows as unstable and not
+  as cold (first position 2, all 14 prompts); a cold fault shows as cold (position 5, both passes)
+  and not as unstable; a batching fault with stable references is put down to batching; a
+  condition mismatch on unstable prompts is not; no second reference gives no stability section;
+  a missing cold record is `not_recorded` and a failed one is never a match; unlike files are
+  refused; the text report; both commands and their exit codes.
+- The new tests and the slice 17 condition tests were run 8 times in a row: 68 passed each time.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 582 passed, 8 skipped.
+- `uv run pytest -q`: 582 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 36 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 18b: order and background traffic (shuffled order with a recorded seed, background
+  requests of other lengths, a mock fault that depends on a request's neighbours). The day's
+  request is a new smoke request if the secrets are still wrong, or r01 if one has succeeded.
+- Dec 17 rule check: `UPSTREAM.md` lists three candidates with reproduction steps (commands, not
+  yet run for this project), so no notice is needed yet.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
+  the one thing blocking GPU runs, now for the eighth day.
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
+  can read the issue trackers (see the Dec 11 notice). Slice 21 (now Dec 18) needs this.
