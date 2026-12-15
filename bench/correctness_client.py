@@ -12,6 +12,12 @@ batch size 4 and 16 with one request in flight, and 8 and 32 requests in flight 
 then again from the start until there are at least batch_size * in_flight outputs and every batch
 is full; each record says which copy of its prompt it is and which request carried it.
 
+A condition can also change what is around each prompt (slice 18b): an order seed shuffles the
+order the outputs are sent in, and background streams keep requests of other prompt and output
+lengths running for the whole pass, so the batch around a prompt changes. Background outputs are
+not compared. NEIGHBOUR_CONDITIONS are 8 in flight in a shuffled order, without and with 4
+background streams.
+
 Token hashes are the pass or fail test. Logprobs are recorded because in vLLM 40896 and 54487 the
 tokens matched while the logprobs did not, so a comparison reports the largest logprob gap next to
 the hash verdict. A request that fails is recorded with status "failed", the error, and null in
@@ -53,11 +59,14 @@ each other (vLLM 58899). The summary counts only the records of the pass.
 A condition pass uses the same format with these differences:
 
     pass         "condition"
-    condition    {"batch_size": B, "in_flight": F}
+    condition    {"batch_size": B, "in_flight": F}, plus "order_seed" and "background" only when
+                 set (Condition.record)
     observed     {"requests": requests sent, "max_in_flight": the most requests the client had
-                 open at once}
+                 open at once}, plus "background" only with background streams:
+                 {"streams", "max_tokens", "requests" (background requests sent), "failed"}
     cold         not present
-    records      one per output, in the order of condition_items, each with two more fields:
+    records      one per output, in the order of condition_items (shuffled when the condition
+                 has an order seed), each with two more fields:
                  copy (0 for the first time a prompt is sent, then 1, 2, ...) and request
                  (the number of the request that carried it, from 0). prompt_tokens is null when
                  the batch size is above 1, because usage.prompt_tokens covers the whole batch.
@@ -73,7 +82,7 @@ Commands:
         --out results/correctness/<name>.json [--fresh-server]
 
     python bench/correctness_client.py condition --batch-size 16 --in-flight 1 (other options as
-        above) --out results/correctness/<name>.json
+        above) [--order-seed 1] [--background 4] --out results/correctness/<name>.json
 
 The file is written even when a request failed. The exit code is 0 when every request succeeded
 and 1 otherwise.
@@ -87,8 +96,10 @@ import argparse
 import http.client
 import json
 import math
+import random
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -165,27 +176,64 @@ def batch_body(prompts: Sequence[str], settings: Settings) -> dict:
 
 @dataclass(frozen=True)
 class Condition:
-    """How many prompts go in one request, and how many requests are open at once."""
+    """How many prompts go in one request, how many requests are open at once, and what is around them.
+
+    order_seed, when set, shuffles the order the outputs are sent in (random.Random(order_seed)),
+    so the prompts next to each prompt change. background is a number of background streams that
+    keep requests of other lengths running for the whole pass (see background_body); their outputs
+    are never compared. Both are left out of record() and name when not set, so a condition file
+    written before slice 18b reads the same.
+    """
 
     batch_size: int
     in_flight: int
+    order_seed: int | None = None
+    background: int = 0
 
     def __post_init__(self):
         for key in ("batch_size", "in_flight"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{key} must be an integer of at least 1")
+        seed = self.order_seed
+        if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or seed < 0):
+            raise ValueError("order_seed must be an integer of at least 0, or null")
+        if isinstance(self.background, bool) or not isinstance(self.background, int) or self.background < 0:
+            raise ValueError("background must be an integer of at least 0")
 
     @property
     def name(self) -> str:
-        return f"b{self.batch_size}-f{self.in_flight}"
+        name = f"b{self.batch_size}-f{self.in_flight}"
+        if self.order_seed is not None:
+            name += f"-s{self.order_seed}"
+        if self.background:
+            name += f"-g{self.background}"
+        return name
 
     def record(self) -> dict:
-        return {"batch_size": self.batch_size, "in_flight": self.in_flight}
+        record = {"batch_size": self.batch_size, "in_flight": self.in_flight}
+        if self.order_seed is not None:
+            record["order_seed"] = self.order_seed
+        if self.background:
+            record["background"] = self.background
+        return record
 
 
 # The plan's conditions (slice 17): batch size 4 and 16, then 8 and 32 requests in flight.
 CONDITIONS = (Condition(4, 1), Condition(16, 1), Condition(1, 8), Condition(1, 32))
+
+# Slice 18b: 8 in flight in a shuffled order, without and with 4 background streams. A prompt that
+# matches in the first and not in the second depends on its neighbours, not on the batch size.
+NEIGHBOUR_CONDITIONS = (Condition(1, 8, order_seed=1), Condition(1, 8, order_seed=1, background=4))
+
+# Background requests: prompt lengths in words, none equal to a prompt of correctness_v1 (5 to 13,
+# 317 to 356 and 1577 to 1796 words), and output lengths that differ from the pass.
+BACKGROUND_PROMPT_WORDS = (40, 160, 640)
+BACKGROUND_OUTPUT_FACTOR = 2
+_BACKGROUND_TEXT = (
+    "the river runs past old stone mills and quiet fields under a grey sky while the town "
+    "wakes slowly and the first trains leave the station for the coast"
+).split()
 
 
 def condition_items(
@@ -194,14 +242,104 @@ def condition_items(
     """(prompt, copy) for every output of a condition pass, in the order they are sent.
 
     The prompts are cycled in prompt set order until there are at least batch_size * in_flight
-    outputs, and the count is rounded up so that every request carries a full batch.
+    outputs, and the count is rounded up so that every request carries a full batch. With an
+    order_seed the list is then shuffled with random.Random(order_seed), so the same seed always
+    gives the same order; the copy numbers are given before the shuffle.
     """
     if not prompts:
         raise ValueError("a condition pass needs at least one prompt")
     size = condition.batch_size
     total = max(len(prompts), size * condition.in_flight)
     total = -(-total // size) * size
-    return [(prompts[k % len(prompts)], k // len(prompts)) for k in range(total)]
+    items = [(prompts[k % len(prompts)], k // len(prompts)) for k in range(total)]
+    if condition.order_seed is not None:
+        random.Random(condition.order_seed).shuffle(items)
+    return items
+
+
+def background_body(number: int, settings: Settings) -> dict:
+    """The body of background request `number`: another prompt length, another output length.
+
+    Prompt lengths cycle through BACKGROUND_PROMPT_WORDS; the output length is
+    BACKGROUND_OUTPUT_FACTOR times the pass's max_tokens. Same model, temperature and seed as the
+    pass, no logprobs (the output is not compared). The same number always gives the same body.
+    """
+    words = BACKGROUND_PROMPT_WORDS[number % len(BACKGROUND_PROMPT_WORDS)]
+    start = number % len(_BACKGROUND_TEXT)
+    text = " ".join(_BACKGROUND_TEXT[(start + k) % len(_BACKGROUND_TEXT)] for k in range(words))
+    return {
+        "model": settings.model,
+        "prompt": text,
+        "max_tokens": BACKGROUND_OUTPUT_FACTOR * settings.max_tokens,
+        "temperature": float(settings.temperature),
+        "seed": settings.seed,
+        "stream": False,
+    }
+
+
+class Background:
+    """Background streams that keep requests of other lengths running while a pass runs.
+
+    Use it as a context manager around the pass. On entry every stream has started its first
+    request and lead_s seconds have passed, so the first request of the pass already has
+    neighbours. Each stream sends one request after another until the block ends; after a failed
+    request it waits pause_s, so a server that is down is not flooded. On exit the streams finish
+    their current request and stop. record() gives what was sent: streams, max_tokens, requests,
+    failed. Background outputs are not kept.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        settings: Settings,
+        streams: int,
+        timeout: float = DEFAULT_TIMEOUT_S,
+        lead_s: float = 0.05,
+        pause_s: float = 0.05,
+    ):
+        if isinstance(streams, bool) or not isinstance(streams, int) or streams < 1:
+            raise ValueError("streams must be an integer of at least 1")
+        self._url, self._settings, self._timeout = url, settings, timeout
+        self._lead_s, self._pause_s = lead_s, pause_s
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._counts = {"requests": 0, "failed": 0}
+        self._started = [threading.Event() for _ in range(streams)]
+        self._threads = [threading.Thread(target=self._stream, args=(n,), daemon=True) for n in range(streams)]
+
+    def _stream(self, index: int) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                number = self._counts["requests"]
+                self._counts["requests"] += 1
+            self._started[index].set()
+            try:
+                send(self._url, background_body(number, self._settings), self._timeout)
+            except (OSError, http.client.HTTPException, ValueError):
+                with self._lock:
+                    self._counts["failed"] += 1
+                self._stop.wait(self._pause_s)
+
+    def __enter__(self) -> Background:
+        for thread in self._threads:
+            thread.start()
+        for started in self._started:
+            started.wait(self._timeout)
+        time.sleep(self._lead_s)
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self._stop.set()
+        for thread in self._threads:
+            thread.join(self._timeout + 5)
+
+    def record(self) -> dict:
+        with self._lock:
+            return {
+                "streams": len(self._threads),
+                "max_tokens": BACKGROUND_OUTPUT_FACTOR * self._settings.max_tokens,
+                **self._counts,
+            }
 
 
 # Records
@@ -407,7 +545,8 @@ def condition_pass(
 
     With one request in flight the requests go one after another and `between` runs before each,
     as in the reference pass. With more, up to in_flight requests are open at once and `between`
-    is not used.
+    is not used. With background streams `between` is not used either (the server is never idle),
+    and the observed record gains "background" (Background.record).
     """
     items = condition_items(prompts, condition)
     size = condition.batch_size
@@ -434,16 +573,27 @@ def condition_pass(
             {**record, "copy": copy, "request": number} for record, (_, copy) in zip(records, batch, strict=True)
         ]
 
-    if condition.in_flight == 1:
-        for number in range(len(batches)):
-            if between is not None:
-                between()
-            run(number)
+    def send_all() -> None:
+        if condition.in_flight == 1:
+            for number in range(len(batches)):
+                if between is not None and not condition.background:
+                    between()
+                run(number)
+        else:
+            with ThreadPoolExecutor(max_workers=condition.in_flight) as pool:
+                list(pool.map(run, range(len(batches))))
+
+    background = None
+    if condition.background:
+        with Background(url, settings, condition.background, timeout) as background:
+            send_all()
     else:
-        with ThreadPoolExecutor(max_workers=condition.in_flight) as pool:
-            list(pool.map(run, range(len(batches))))
+        send_all()
     records = [record for batch in results for record in batch]
-    return records, {"requests": len(batches), "max_in_flight": count["max"]}
+    observed = {"requests": len(batches), "max_in_flight": count["max"]}
+    if background is not None:
+        observed["background"] = background.record()
+    return records, observed
 
 
 # The result file
@@ -515,6 +665,10 @@ def main(argv: list[str] | None = None) -> int:
     cond = sub.add_parser("condition", help="send the prompts under one condition and write its result file")
     cond.add_argument("--batch-size", type=int, required=True, help="prompts per request")
     cond.add_argument("--in-flight", type=int, required=True, help="requests open at once")
+    cond.add_argument("--order-seed", type=int, default=None, help="shuffle the order of the outputs with this seed")
+    cond.add_argument(
+        "--background", type=int, default=0, help="background streams of other lengths to keep running (default 0)"
+    )
     for parser in (ref, cond):
         _common_arguments(parser)
     args = ap.parse_args(argv)
@@ -534,7 +688,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         try:
-            condition = Condition(args.batch_size, args.in_flight)
+            condition = Condition(args.batch_size, args.in_flight, args.order_seed, args.background)
         except ValueError as error:
             ap.error(str(error))
         records, observed = condition_pass(args.url, prompts, settings, condition, timeout=args.timeout)

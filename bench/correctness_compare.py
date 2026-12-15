@@ -45,7 +45,9 @@ Comparison file format "correctness-comparison-v1" (one JSON object):
                 "verdict" (match, mismatch, failed, no_reference or not_recorded),
                 "first_position", "logprob_gap"}
     conditions  one entry per condition file, in the order given:
-                condition {"batch_size", "in_flight", "name"} (name like "b16-f1"),
+                condition {"batch_size", "in_flight", "name"} (name like "b16-f1"), plus
+                "order_seed" and "background" when the condition file has them (name like
+                "b1-f8-s1-g4"),
                 observed (as the condition file has it), verdict,
                 counts {"outputs", "match", "mismatch", "failed", "no_reference"},
                 first_position (smallest over the mismatches, or null), mismatched_prompts

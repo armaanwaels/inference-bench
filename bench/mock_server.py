@@ -17,8 +17,9 @@ on chosen requests: an HTTP 500, a missing usage frame, a stream with no text, o
 early. It can also set a batch fault: output that changes from a chosen token position on when the
 batch size or the number of requests in flight passes a limit, a restart fault: output that
 depends on the server process (its `instance`) from a chosen position on, and a cold fault: the
-first request a process serves differs from a chosen position on. The format is in the docstring
-of parse_script.
+first request a process serves differs from a chosen position on, and a neighbour fault: a
+request served next to one with a different max_tokens differs from a chosen position on. The
+format is in the docstring of parse_script.
 
 Standard library only. It listens on 127.0.0.1.
 """
@@ -32,6 +33,7 @@ import secrets
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,6 +72,7 @@ _SCRIPT_KEYS = {
     "batch_fault",
     "restart_fault",
     "cold_fault",
+    "neighbour_fault",
 }
 _BATCH_FAULT_KEYS = {"from_position", "batch_size_above", "in_flight_above"}
 
@@ -113,6 +116,7 @@ class Script:
     batch_fault: BatchFault | None = None
     restart_from: int | None = None  # restart_fault: output depends on the instance from here on
     cold_from: int | None = None  # cold_fault: the first request differs from here on
+    neighbour_from: int | None = None  # neighbour_fault: differs next to another length from here on
 
     def token_ready_s(self, position: int) -> float:
         """Seconds after the request arrived at which output token number `position` is ready."""
@@ -155,7 +159,8 @@ def parse_script(raw: object) -> Script:
           ],
           "batch_fault": {"from_position": 3, "batch_size_above": 4, "in_flight_above": 8},
           "restart_fault": {"from_position": 2},
-          "cold_fault": {"from_position": 5}
+          "cold_fault": {"from_position": 5},
+          "neighbour_fault": {"from_position": 4}
         }
 
     Requests are numbered from 1 in the order the server accepts them. Only completion requests
@@ -177,6 +182,11 @@ def parse_script(raw: object) -> Script:
                  one process always gives the same output (vLLM 58899).
     cold_fault   the first completion request the process numbers gets output that differs from
                  the clean output from from_position on. Later requests are clean (vLLM 40896).
+    neighbour_fault every output token from from_position on is a different token from the clean
+                 one, on a request that arrived while another completion request with a
+                 different max_tokens was being served. Requests of one length, alone or
+                 together, are clean. This stands for output that depends on what else is in the
+                 batch, not only on its size (slice 18b: background traffic of other lengths).
     """
     if not isinstance(raw, dict):
         raise ScriptError("the script must be a JSON object")
@@ -223,6 +233,7 @@ def parse_script(raw: object) -> Script:
         batch_fault=_parse_batch_fault(raw["batch_fault"]) if "batch_fault" in raw else None,
         restart_from=_parse_position_fault(raw, "restart_fault"),
         cold_from=_parse_position_fault(raw, "cold_fault"),
+        neighbour_from=_parse_position_fault(raw, "neighbour_fault"),
     )
 
 
@@ -624,7 +635,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_error(400, str(error))
             return
         arrived = time.monotonic()
-        number, in_flight = self.server.accept_request()
+        number, in_flight, mixed = self.server.accept_request(completion.max_tokens)
         try:
             script = self.server.script
             fault = script.faults.get(number)
@@ -637,6 +648,8 @@ class _Handler(BaseHTTPRequestHandler):
                 starts.append(batch.from_position)
             if script.cold_from is not None and number == 1:
                 starts.append(script.cold_from)
+            if script.neighbour_from is not None and mixed:
+                starts.append(script.neighbour_from)
             if starts or script.restart_from is not None:
                 completion = completion.with_outputs(
                     diverge_from=min(starts) if starts else None,
@@ -650,7 +663,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._send_plain(completion, fault, arrived)
         finally:
-            self.server.finish_request_count()
+            self.server.finish_request_count(completion.max_tokens)
 
 
 class _Server(ThreadingHTTPServer):
@@ -696,18 +709,26 @@ class MockServer:
         self._httpd.instance = instance
         self._httpd.completions_seen = 0
         self._httpd.in_flight = 0
+        lengths: Counter[int] = Counter()  # max_tokens of the requests in flight
         lock = threading.Lock()
 
-        def accept_request() -> tuple[int, int]:
-            """Number a checked completion request. Returns (its number, requests in flight now)."""
+        def accept_request(max_tokens: int) -> tuple[int, int, bool]:
+            """Number a checked completion request.
+
+            Returns its number, the requests in flight now (itself included), and whether another
+            request in flight has a different max_tokens (for the neighbour fault).
+            """
             with lock:
                 self._httpd.completions_seen += 1
                 self._httpd.in_flight += 1
-                return self._httpd.completions_seen, self._httpd.in_flight
+                mixed = any(length != max_tokens for length, count in lengths.items() if count > 0)
+                lengths[max_tokens] += 1
+                return self._httpd.completions_seen, self._httpd.in_flight, mixed
 
-        def finish_request_count() -> None:
+        def finish_request_count(max_tokens: int) -> None:
             with lock:
                 self._httpd.in_flight -= 1
+                lengths[max_tokens] -= 1
 
         self._httpd.accept_request = accept_request
         self._httpd.finish_request_count = finish_request_count
