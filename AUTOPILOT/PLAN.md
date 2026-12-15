@@ -368,7 +368,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   fresh server processes, so a change across restarts shows (vLLM 58899), and the first request
   of each process is recorded as cold, so a cold request that differs from its warm repeats shows
   (vLLM 40896). Test: these cases are told apart on scripted mock faults.
-- [ ] **18b. Order and background traffic. Request: repeats r05.** Shuffle prompt order with a
+- [x] **18b. Order and background traffic. Request: repeats r05.** Code done Dec 15, 2026. The
+  day's request was a smoke request, refused at the token check (see the Dec 15 edit), so r01 to
+  r05 still wait. Shuffle prompt order with a
   recorded seed and add background requests of other lengths, so the batch around a prompt
   changes. Test: a scripted mock fault that depends on the neighbours of a request is caught
   with background traffic and not without, and the seed reproduces the order.
@@ -635,3 +637,17 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   Modal entry point must start each engine twice, once per reference pass, and pass
   `--fresh-server` to both. The Dec 14 smoke request was refused at the token check, for the
   eighth day.
+- **Dec 15, 2026 (slice 18b).** Slice 18b's code is in. `Condition` has two optional fields,
+  `order_seed` (the outputs are shuffled with `random.Random(order_seed)` after the copies are
+  numbered) and `background` (that many background streams keep requests running for the whole
+  pass). Both are left out of the record and the name when not set, so slice 17 files read the
+  same; when set the name gains `-sN` and `-gN` (for example `b1-f8-s1-g4`). Background requests
+  use prompts of 40, 160 and 640 words (none of the prompt set's lengths) and twice the pass's
+  `max_tokens`, with no logprobs; their outputs are never compared, and `observed.background`
+  counts what was sent and what failed. `NEIGHBOUR_CONDITIONS` are `b1-f8-s1` and `b1-f8-s1-g4`:
+  a prompt that matches in the first and not in the second depends on its neighbours. The command
+  takes `--order-seed` and `--background`. The mock has a new `neighbour_fault`: a request accepted
+  while another request with a different `max_tokens` is in flight differs from a position on.
+  Slice 20 adds `NEIGHBOUR_CONDITIONS` to the correctness cells and their cost estimate, and
+  slice 22's entry point runs them after `CONDITIONS`. The Dec 15 smoke request was refused at the
+  token check, for the ninth day. No slice was added or removed, and the end date did not move.

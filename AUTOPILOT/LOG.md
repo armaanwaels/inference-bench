@@ -27,6 +27,13 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 15, 2026. STILL NEEDED (ninth day): the Modal secrets are still not Modal tokens.** The
+  Dec 15 smoke request was refused at 23:18 UTC for the same two reasons as on Dec 8 to Dec 14
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project: repeats r01 to r05 are all waiting, and the first correctness
+  request (slice 22, due Dec 19) will wait too. The fix is the one in the Dec 8 notice below.
+
 - **Dec 14, 2026. STILL NEEDED (eighth day): the Modal secrets are still not Modal tokens.** The
   Dec 14 smoke request was refused at 23:19 UTC for the same two reasons as on Dec 8 to Dec 13
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1498,3 +1505,99 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   the one thing blocking GPU runs, now for the eighth day.
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
   can read the issue trackers (see the Dec 11 notice). Slice 21 (now Dec 18) needs this.
+
+## Dec 15, 2026: slice 18b (shuffled order and background traffic; new smoke request)
+
+**Actions result of the last push**
+
+- Run 49419161819, workflow `test`, on `autopilot` at 7e48ec1 (Dec 14 log): concluded success.
+- Run 49419161748, workflow `loadgen-mock`, on `autopilot` at 7e48ec1: concluded success.
+- The Dec 14 `gpu-run` run 49417994660 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:17 UTC, so the request went first. The suite passed on 7e48ec1 plus the
+  request file (583 passed, 8 skipped, Python 3.11), and the local budget check
+  (`python bench/gpu_request.py check`) said go: estimate and worst case 0.2222 dollars, ledger
+  total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-15-smoke.json` (kind `smoke`, limit 30 minutes) in commit cd38108.
+- Run 49672345198, workflow `gpu-run`, on cd38108: concluded failure, as expected for a refusal.
+  Started 23:18:15 UTC, ended 23:18:51 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed 2f9fdaf with the run record `results/runs/2026-12-15-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on cd38108: concluded success (runs 49672345192 and 49672345247).
+- Tried to read when the two Actions secrets were last updated (names and dates only, no values),
+  to see whether they had changed. The session's proxy refuses that GitHub Actions path. Not
+  worked around; the smoke request remains the check.
+
+**Slice 18b done (code; its request r05 waits behind the smoke check)**
+
+- `bench/correctness_client.py`: `Condition` has two optional fields. `order_seed` shuffles the
+  outputs of a pass with `random.Random(order_seed)` (copies are numbered before the shuffle, so a
+  shuffled pass still has every output of the unshuffled one, and the same seed gives the same
+  order). `background` is a number of background streams that keep requests running for the whole
+  pass. Both are left out of `record()` and the name when not set, so files written by slice 17
+  read the same; when set the name gains `-sN` and `-gN`.
+- Background requests (`background_body`, class `Background`): prompts of 40, 160 and 640 words,
+  none equal to a prompt length of `correctness_v1`, and `max_tokens` twice the pass's, no
+  logprobs. Each stream has started its first request, and 0.05 seconds have passed, before the
+  first request of the pass goes out. After a failed background request a stream waits 0.05
+  seconds, so a server that is down is not flooded. Background outputs are never compared;
+  `observed.background` records streams, `max_tokens`, requests sent and requests failed. Without
+  background `observed` is unchanged.
+- `NEIGHBOUR_CONDITIONS`: `b1-f8-s1` and `b1-f8-s1-g4`. A prompt that matches in the first and not
+  in the second depends on its neighbours rather than on batch size or order.
+- `condition` command: `--order-seed S` and `--background N`.
+- `bench/mock_server.py`: new script fault `neighbour_fault` (`{"from_position": P}`): a request
+  accepted while another request with a different `max_tokens` is in flight gets output that
+  differs from P on. The server now tracks the `max_tokens` of the requests in flight.
+- `bench/correctness_compare.py`: no code change; its docstring now says condition names may
+  carry the new suffixes.
+- Commit 683ae59 (pushed after rebasing on the workflow's 2f9fdaf).
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 15)**
+
+- Slice 18b marked done. Slice 20 adds `NEIGHBOUR_CONDITIONS` to the correctness cells and their
+  cost estimate, and slice 22 runs them. No slice added or removed; end date still Jan 3, 2027.
+
+**Tests**
+
+- New `tests/test_correctness_neighbours.py`, 25 tests, written first and seen failing (20 failed;
+  the 5 bad `neighbour_fault` script cases passed early only because the key was unknown then).
+  They cover: the neighbour fault changes a request served next to one of another length from its
+  position, and leaves same-length neighbours alone; bad fault entries are refused; condition
+  names and records with and without the new fields, and a round trip; bad seeds and background
+  counts are refused; the seed reproduces the order, another seed or none gives another, and a
+  shuffle keeps every output; shuffled batches stay full; background prompts and outputs have
+  other lengths; a shuffled pass's records follow the seeded order and a file in the unshuffled
+  order is refused; background traffic is counted and never recorded as pass output; background
+  failures are counted; the clean mock gives zero mismatches with shuffling and background; the
+  neighbour fault is caught in `b1-f8-s1-g4` (every mismatch at position 4) and not in
+  `b1-f8-s1`; the command with `--order-seed` and `--background`.
+- The new file with the slice 17 and 18a correctness tests and the mock batch tests was run 8
+  times in a row: 139 passed each time.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 608 passed, 8 skipped, before and after
+  the rebase.
+- `uv run --python 3.13 pytest -q`: 608 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 37 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 19: sampling settings (greedy and seeded profiles, recorded in every record). The day's
+  request is a new smoke request if the secrets are still wrong, or r01 if one has succeeded.
+- Dec 17 rule check: `UPSTREAM.md` lists three candidates with reproduction steps (commands, not
+  yet run for this project), so no notice is needed yet.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
+  the one thing blocking GPU runs, now for the ninth day.
+- Optional, before slice 20 on Dec 17: decide whether the engine pins should move (see the Nov 27
+  notice). The plan as written keeps them.
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
+  can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 18) needs this.
