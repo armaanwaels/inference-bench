@@ -59,6 +59,7 @@ def test_request_body_is_one_prompt_greedy_seeded_with_logprobs_and_no_stream():
         "prompt": "Hello",
         "max_tokens": 8,
         "temperature": 0.0,
+        "top_p": 1.0,
         "seed": 7,
         "logprobs": 1,
         "stream": False,
@@ -233,8 +234,16 @@ def test_result_document_names_its_format_prompts_settings_engine_and_counts():
     assert doc["pass"] == "reference"
     assert doc["condition"] == {"batch_size": 1, "in_flight": 1}
     assert doc["prompt_set"] == correctness.prompt_set_record("correctness_v1")
-    assert doc["settings"] == {"model": mock_server.DEFAULT_MODEL, "max_tokens": 8, "temperature": 0.0, "seed": 7}
+    assert doc["settings"] == {
+        "model": mock_server.DEFAULT_MODEL,
+        "max_tokens": 8,
+        "profile": "greedy",
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "seed": 7,
+    }
     assert doc["engine"] == engine
+    assert doc["expectation"] == {"mismatch": "fail", "reason": "greedy output must not change"}
     assert doc["summary"] == {"prompts": len(PROMPTS), "ok": len(PROMPTS) - 1, "failed": 1}
     assert doc["records"] == records
     json.dumps(doc)  # the whole document is plain JSON

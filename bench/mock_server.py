@@ -2,8 +2,12 @@
 
 It speaks the part of the OpenAI completions API that the load generator and the correctness
 client use. The output is not language. Each output token is a pure function of
-(prompt, seed, position), so the same request always gets the same tokens, and a client that
-compares outputs across runs has something exact to compare.
+(prompt, seed, position, sampling settings), so the same request always gets the same tokens, and
+a client that compares outputs across runs has something exact to compare. A request with
+"temperature" above 0 is sampled: its output also depends on temperature and top_p. A missing
+temperature counts as 0 here (the OpenAI default is 1), so requests that do not send one keep the
+output they had before slice 19. The seed changes greedy output too, which a real engine would
+not do; that is stricter, since a client that loses the seed is caught either way.
 
 With "stream": true the same tokens arrive as server-sent events, in the shape
 internal/openai/stream.go parses: one "data:" frame per chunk of tokens, a last frame with the
@@ -19,7 +23,8 @@ batch size or the number of requests in flight passes a limit, a restart fault: 
 depends on the server process (its `instance`) from a chosen position on, and a cold fault: the
 first request a process serves differs from a chosen position on, and a neighbour fault: a
 request served next to one with a different max_tokens differs from a chosen position on. The
-format is in the docstring of parse_script.
+script can also make the server drop the seed of sampled requests (drop_seed), like an engine
+that ignores the per-request seed. The format is in the docstring of parse_script.
 
 Standard library only. It listens on 127.0.0.1.
 """
@@ -73,6 +78,7 @@ _SCRIPT_KEYS = {
     "restart_fault",
     "cold_fault",
     "neighbour_fault",
+    "drop_seed",
 }
 _BATCH_FAULT_KEYS = {"from_position", "batch_size_above", "in_flight_above"}
 
@@ -117,6 +123,7 @@ class Script:
     restart_from: int | None = None  # restart_fault: output depends on the instance from here on
     cold_from: int | None = None  # cold_fault: the first request differs from here on
     neighbour_from: int | None = None  # neighbour_fault: differs next to another length from here on
+    drop_seed: bool = False  # sampled requests get a fresh random seed instead of theirs
 
     def token_ready_s(self, position: int) -> float:
         """Seconds after the request arrived at which output token number `position` is ready."""
@@ -160,7 +167,8 @@ def parse_script(raw: object) -> Script:
           "batch_fault": {"from_position": 3, "batch_size_above": 4, "in_flight_above": 8},
           "restart_fault": {"from_position": 2},
           "cold_fault": {"from_position": 5},
-          "neighbour_fault": {"from_position": 4}
+          "neighbour_fault": {"from_position": 4},
+          "drop_seed": true
         }
 
     Requests are numbered from 1 in the order the server accepts them. Only completion requests
@@ -187,6 +195,10 @@ def parse_script(raw: object) -> Script:
                  different max_tokens was being served. Requests of one length, alone or
                  together, are clean. This stands for output that depends on what else is in the
                  batch, not only on its size (slice 18b: background traffic of other lengths).
+    drop_seed    true or false (default). When true, a request with temperature above 0 is served
+                 with a fresh random seed in place of its own, so sampled output does not repeat.
+                 Greedy requests keep their seed. This stands for an engine that drops the
+                 per-request seed (SGLang 48474, slice 19).
     """
     if not isinstance(raw, dict):
         raise ScriptError("the script must be a JSON object")
@@ -234,7 +246,15 @@ def parse_script(raw: object) -> Script:
         restart_from=_parse_position_fault(raw, "restart_fault"),
         cold_from=_parse_position_fault(raw, "cold_fault"),
         neighbour_from=_parse_position_fault(raw, "neighbour_fault"),
+        drop_seed=_parse_flag(raw, "drop_seed"),
     )
+
+
+def _parse_flag(raw: dict, key: str) -> bool:
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise ScriptError(f"{key} must be true or false")
+    return value
 
 
 def _parse_position_fault(raw: dict, key: str) -> int | None:
@@ -292,8 +312,12 @@ def generate_tokens(
     diverge_from: int | None = None,
     restart_from: int | None = None,
     instance: int = 0,
+    sampling: str = "",
 ) -> list[str]:
-    """The output tokens for a request. A pure function of (prompt, seed, position).
+    """The output tokens for a request. A pure function of (prompt, seed, position, sampling).
+
+    sampling is "" for a greedy request and describes temperature and top_p for a sampled one
+    (sampling_key), so greedy output is the same as before sampling settings existed.
 
     With diverge_from set, every token from that position on is a different token from the clean
     one, still a pure function of the same inputs. That is the output of the batch and cold faults.
@@ -304,7 +328,8 @@ def generate_tokens(
     """
     tokens = []
     for position in range(count):
-        digest = hashlib.sha256(f"{seed}\x00{position}\x00{prompt}".encode()).digest()
+        key = f"{seed}\x00{position}\x00{prompt}" + (f"\x00{sampling}" if sampling else "")
+        digest = hashlib.sha256(key.encode()).digest()
         index = int.from_bytes(digest[:8], "big") % len(VOCAB)
         if diverge_from is not None and position >= diverge_from:
             # A step of 1 to len(VOCAB) - 1 words never lands on the clean word.
@@ -336,6 +361,18 @@ def _integer(body: dict, key: str, default: int, minimum: int | None = None) -> 
     return value
 
 
+def _float(body: dict, key: str, default: float) -> float:
+    value = body.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise BadRequest(f"{key} must be a number")
+    return float(value)
+
+
+def sampling_key(temperature: float, top_p: float) -> str:
+    """The sampling part of the token function: "" when greedy, else temperature and top_p."""
+    return "" if temperature == 0 else f"temperature={temperature!r} top_p={top_p!r}"
+
+
 def _boolean(container: dict, key: str) -> bool:
     value = container.get(key)
     if value is None:
@@ -359,6 +396,7 @@ class Completion:
     stream: bool
     include_usage: bool
     logprobs: int | None = None
+    sampling: str = ""  # sampling_key: "" for a greedy request
 
     @property
     def tokens(self) -> tuple[str, ...]:
@@ -378,7 +416,9 @@ class Completion:
         outputs = tuple(
             ()
             if empty
-            else tuple(generate_tokens(prompt, self.seed, self.max_tokens, diverge_from, restart_from, instance))
+            else tuple(
+                generate_tokens(prompt, self.seed, self.max_tokens, diverge_from, restart_from, instance, self.sampling)
+            )
             for prompt in self.prompts
         )
         return replace(self, outputs=outputs)
@@ -436,6 +476,12 @@ def parse_request(body: object, model: str = DEFAULT_MODEL) -> Completion:
         raise BadRequest("prompt must be a string or a list of strings")
     max_tokens = _integer(body, "max_tokens", DEFAULT_MAX_TOKENS, minimum=0)
     seed = _integer(body, "seed", 0)
+    temperature = _float(body, "temperature", 0.0)
+    if not temperature >= 0 or temperature == float("inf"):
+        raise BadRequest("temperature must be a finite number of at least 0")
+    top_p = _float(body, "top_p", 1.0)
+    if not 0 < top_p <= 1:
+        raise BadRequest("top_p must be above 0 and at most 1")
     logprobs = None
     if body.get("logprobs") is not None:
         logprobs = _integer(body, "logprobs", 0, minimum=0)
@@ -467,6 +513,7 @@ def parse_request(body: object, model: str = DEFAULT_MODEL) -> Completion:
         stream=stream,
         include_usage=include_usage,
         logprobs=logprobs,
+        sampling=sampling_key(temperature, top_p),
     )
     return completion.with_outputs()
 
@@ -638,6 +685,8 @@ class _Handler(BaseHTTPRequestHandler):
         number, in_flight, mixed = self.server.accept_request(completion.max_tokens)
         try:
             script = self.server.script
+            if script.drop_seed and completion.sampling:
+                completion = replace(completion, seed=secrets.randbits(63)).with_outputs()
             fault = script.faults.get(number)
             if fault is not None and fault.kind == "http_500":
                 self._send_error(500, "scripted fault: http_500")

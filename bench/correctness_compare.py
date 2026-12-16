@@ -35,7 +35,9 @@ A null logprob on either side is skipped, never read as zero. No comparable posi
 Comparison file format "correctness-comparison-v1" (one JSON object):
 
     format      "correctness-comparison-v1"
-    reference   {"prompt_set", "settings", "engine", "summary"} of the reference pass
+    reference   {"prompt_set", "settings", "engine", "expectation", "summary"} of the reference
+                pass. expectation (slice 19) says whether a mismatch fails or is only reported;
+                the verdict below does not read it yet, the gate does (PLAN.md slice 32).
     verdict     "pass" when every condition passes and the stability check (if any) passes
     stability   null without a second reference, else:
                 verdict, unstable_prompts (sorted ids),
@@ -200,7 +202,9 @@ def comparison(reference: dict, others: Sequence[dict], second_reference: dict |
     passed = all(c["verdict"] == "pass" for c in conditions) and (stable is None or stable["verdict"] == "pass")
     return {
         "format": FORMAT,
-        "reference": {key: reference.get(key) for key in ("prompt_set", "settings", "engine", "summary")},
+        "reference": {
+            key: reference.get(key) for key in ("prompt_set", "settings", "engine", "expectation", "summary")
+        },
         "verdict": "pass" if passed else "fail",
         "stability": stable,
         "conditions": conditions,
@@ -221,10 +225,13 @@ def render(result: dict) -> str:
     lines = [
         "engine " + " ".join(str(engine.get(k)) for k in ("name", "version", "mode")),
         f"prompt set {prompt_set.get('name')} (sha256 {str(prompt_set.get('sha256'))[:12]}), "
-        f"max_tokens {settings.get('max_tokens')}, temperature {settings.get('temperature')}, "
-        f"seed {settings.get('seed')}",
+        f"max_tokens {settings.get('max_tokens')}, profile {settings.get('profile')}, "
+        f"temperature {settings.get('temperature')}, top_p {settings.get('top_p')}, seed {settings.get('seed')}",
         f"reference: {summary.get('ok')} ok, {summary.get('failed')} failed",
     ]
+    expected = ref.get("expectation") or {}
+    if expected.get("mismatch") == "report":
+        lines.append(f"mismatches here are reported, not failed, by the gate: {expected.get('reason')}")
     stable = result.get("stability")
     if stable is not None:
         lines.append(_counts_line("restart", stable["restart"]))

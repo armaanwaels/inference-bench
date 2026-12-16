@@ -26,8 +26,13 @@ every output field, so it can never be counted as a match.
 The request is a plain (not streamed) POST to /v1/completions, the OpenAI completions API that
 vLLM, SGLang and bench/mock_server.py serve:
 
-    {"model": ..., "prompt": "<one prompt>", "max_tokens": N, "temperature": T, "seed": S,
-     "logprobs": 1, "stream": false}
+    {"model": ..., "prompt": "<one prompt>", "max_tokens": N, "temperature": T, "top_p": P,
+     "seed": S, "logprobs": 1, "stream": false}
+
+Temperature and top_p come from a sampling profile (slice 19, PROFILES): "greedy" (temperature 0,
+top_p 1) or "seeded" (temperature 0.8, top_p 0.95). The seed is sent with both. The hashes cover
+the output tokens only; what produced them (prompt set, settings with the profile, engine) is in
+the same file, and files that differ in any of it are never compared.
 
 Result file format "correctness-result-v1" (one JSON object):
 
@@ -35,8 +40,10 @@ Result file format "correctness-result-v1" (one JSON object):
     pass         "reference"
     condition    {"batch_size": 1, "in_flight": 1}
     prompt_set   correctness.prompt_set_record: name, path, sha256, count
-    settings     {"model", "max_tokens", "temperature", "seed"}
+    settings     {"model", "max_tokens", "profile", "temperature", "top_p", "seed"}
     engine       {"name", "version", "mode"} as given by the caller, null when not given
+    expectation  {"mismatch": "fail" or "report", "reason"} (expectation()): "report" only for
+                 the seeded profile on SGLang default mode before 1.0.0, which drops the seed
     started_at   UTC time the pass started, ISO 8601, or null
     finished_at  UTC time the pass ended, ISO 8601, or null
     cold         the cold request of a fresh server (see below), a record like those in records,
@@ -78,8 +85,8 @@ prompt of that request.
 Commands:
 
     python bench/correctness_client.py reference --url http://127.0.0.1:8000 --model MODEL \\
-        --max-tokens 64 --seed 0 --engine vllm --engine-version 0.20.2 --mode default \\
-        --out results/correctness/<name>.json [--fresh-server]
+        --max-tokens 64 --profile greedy --seed 0 --engine vllm --engine-version 0.20.2 \\
+        --mode default --out results/correctness/<name>.json [--fresh-server]
 
     python bench/correctness_client.py condition --batch-size 16 --in-flight 1 (other options as
         above) [--order-seed 1] [--background 4] --out results/correctness/<name>.json
@@ -124,14 +131,30 @@ _OUTPUT_FIELDS = (
 )
 
 
+# Sampling profiles (slice 19). The request fields are the OpenAI completions fields that both
+# engines read: vLLM 0.35.0 CompletionRequest has seed, temperature and top_p, and keeps a
+# per-request seed in default mode (v1/worker/gpu/sample/states.py); SGLang's completions route
+# passes seed on as sampling_seed (slice 15). top_p below 1 puts the seeded profile on the top-p
+# path, which vLLM 71701 found batch-dependent once.
+PROFILES = {
+    "greedy": {"temperature": 0.0, "top_p": 1.0},
+    "seeded": {"temperature": 0.8, "top_p": 0.95},
+}
+
+
 @dataclass(frozen=True)
 class Settings:
-    """The sampling settings every request of a pass uses. Greedy by default."""
+    """The sampling settings every request of a pass uses. Greedy by default.
+
+    profile is "greedy" or "seeded" when temperature and top_p are those of PROFILES (greedy is
+    any temperature 0), else "custom".
+    """
 
     model: str
     max_tokens: int
     temperature: float = 0.0
     seed: int = 0
+    top_p: float = 1.0
 
     def __post_init__(self):
         if not isinstance(self.model, str) or not self.model:
@@ -144,14 +167,39 @@ class Settings:
             raise ValueError("temperature must be a finite number of at least 0")
         if isinstance(self.seed, bool) or not isinstance(self.seed, int):
             raise ValueError("seed must be an integer")
+        if isinstance(self.top_p, bool) or not isinstance(self.top_p, int | float):
+            raise ValueError("top_p must be a number")
+        if not 0 < self.top_p <= 1:  # also refuses nan
+            raise ValueError("top_p must be above 0 and at most 1")
+
+    @classmethod
+    def for_profile(cls, profile: str, model: str, max_tokens: int, seed: int = 0) -> Settings:
+        if profile not in PROFILES:
+            raise ValueError(f"unknown profile {profile!r}, expected one of {', '.join(PROFILES)}")
+        return cls(model=model, max_tokens=max_tokens, seed=seed, **PROFILES[profile])
+
+    @property
+    def profile(self) -> str:
+        if self.temperature == 0:
+            return "greedy"
+        for name, values in PROFILES.items():
+            if (self.temperature, self.top_p) == (values["temperature"], values["top_p"]):
+                return name
+        return "custom"
 
     def record(self) -> dict:
         return {
             "model": self.model,
             "max_tokens": self.max_tokens,
+            "profile": self.profile,
             "temperature": float(self.temperature),
+            "top_p": float(self.top_p),
             "seed": self.seed,
         }
+
+
+def _sampling(settings: Settings) -> dict:
+    return {"temperature": float(settings.temperature), "top_p": float(settings.top_p), "seed": settings.seed}
 
 
 def request_body(prompt: str, settings: Settings) -> dict:
@@ -160,10 +208,51 @@ def request_body(prompt: str, settings: Settings) -> dict:
         "model": settings.model,
         "prompt": prompt,
         "max_tokens": settings.max_tokens,
-        "temperature": float(settings.temperature),
-        "seed": settings.seed,
+        **_sampling(settings),
         "logprobs": 1,
         "stream": False,
+    }
+
+
+# SGLang releases from this one on keep a per-request seed outside deterministic mode (slice 15,
+# read in the 1.0.0 wheel); 0.5.23 drops it, and 0.5.2 has no deterministic mode at all.
+SGLANG_SEED_KEPT_FROM = (1, 0, 0)
+
+
+def _version(text: object) -> tuple[int, ...] | None:
+    if not isinstance(text, str):
+        return None
+    parts = text.strip().split(".")
+    if not parts or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def expectation(settings: Settings, engine: dict | None) -> dict:
+    """What a mismatch in a file with these settings on this engine means: "fail" or "report".
+
+    A mismatch fails, except for sampled output on SGLang in default mode before 1.0.0, where the
+    engine is known to drop the per-request seed (SGLang 48474), so sampled output is not expected
+    to repeat and a mismatch is reported only. An engine, version or mode that is not understood
+    fails: the rule is strict unless the case is known.
+    """
+    engine = engine or {}
+    name, version, mode = engine.get("name"), engine.get("version"), engine.get("mode")
+    if settings.temperature == 0:
+        return {"mismatch": "fail", "reason": "greedy output must not change"}
+    if name != "sglang":
+        where = name or "an unnamed engine"
+        return {"mismatch": "fail", "reason": f"sampled output with a fixed seed must not change on {where}"}
+    if mode == "deterministic":
+        return {"mismatch": "fail", "reason": "SGLang deterministic mode keeps the per-request seed"}
+    parsed = _version(version)
+    if parsed is None:
+        return {"mismatch": "fail", "reason": f"SGLang version {version!r} not understood, so the strict rule holds"}
+    if parsed >= SGLANG_SEED_KEPT_FROM:
+        return {"mismatch": "fail", "reason": f"SGLang {version} keeps the per-request seed in default mode"}
+    return {
+        "mismatch": "report",
+        "reason": f"SGLang {version} drops the per-request seed outside deterministic mode (SGLang 48474)",
     }
 
 
@@ -261,8 +350,9 @@ def background_body(number: int, settings: Settings) -> dict:
     """The body of background request `number`: another prompt length, another output length.
 
     Prompt lengths cycle through BACKGROUND_PROMPT_WORDS; the output length is
-    BACKGROUND_OUTPUT_FACTOR times the pass's max_tokens. Same model, temperature and seed as the
-    pass, no logprobs (the output is not compared). The same number always gives the same body.
+    BACKGROUND_OUTPUT_FACTOR times the pass's max_tokens. Same model, temperature, top_p and seed
+    as the pass, no logprobs (the output is not compared). The same number always gives the same
+    body.
     """
     words = BACKGROUND_PROMPT_WORDS[number % len(BACKGROUND_PROMPT_WORDS)]
     start = number % len(_BACKGROUND_TEXT)
@@ -271,8 +361,7 @@ def background_body(number: int, settings: Settings) -> dict:
         "model": settings.model,
         "prompt": text,
         "max_tokens": BACKGROUND_OUTPUT_FACTOR * settings.max_tokens,
-        "temperature": float(settings.temperature),
-        "seed": settings.seed,
+        **_sampling(settings),
         "stream": False,
     }
 
@@ -637,6 +726,7 @@ def result_document(
         "prompt_set": correctness.prompt_set_record(prompt_set),
         "settings": settings.record(),
         "engine": dict(engine),
+        "expectation": expectation(settings, engine),
         "started_at": started_at,
         "finished_at": finished_at,
     }
@@ -673,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
         _common_arguments(parser)
     args = ap.parse_args(argv)
 
-    settings = Settings(model=args.model, max_tokens=args.max_tokens, temperature=args.temperature, seed=args.seed)
+    settings = Settings.for_profile(args.profile, model=args.model, max_tokens=args.max_tokens, seed=args.seed)
     prompts = correctness.load_prompt_set(args.prompt_set)
     engine = {"name": args.engine, "version": args.engine_version, "mode": args.mode}
     started = _now()
@@ -719,7 +809,7 @@ def _common_arguments(ref: argparse.ArgumentParser) -> None:
     ref.add_argument("--url", required=True, help="engine base URL, for example http://127.0.0.1:8000")
     ref.add_argument("--model", required=True, help="model name the engine serves")
     ref.add_argument("--max-tokens", type=int, default=64)
-    ref.add_argument("--temperature", type=float, default=0.0)
+    ref.add_argument("--profile", default="greedy", choices=sorted(PROFILES), help="sampling profile (default greedy)")
     ref.add_argument("--seed", type=int, default=0)
     ref.add_argument("--prompt-set", default="correctness_v1", choices=sorted(correctness.PROMPT_SETS))
     ref.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds per request")
