@@ -374,7 +374,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   recorded seed and add background requests of other lengths, so the batch around a prompt
   changes. Test: a scripted mock fault that depends on the neighbours of a request is caught
   with background traffic and not without, and the seed reproduces the order.
-- [ ] **19. Sampling settings.** Two profiles: greedy (temperature 0) and seeded sampling
+- [x] **19. Sampling settings.** Done Dec 16, 2026 (code; the day's request was a smoke request,
+  refused at the token check, see the Dec 16 edit). Two profiles: greedy (temperature 0) and seeded sampling
   (temperature above 0 with a fixed seed). The exact request fields per engine come from the docs
   read in the scout slices. Slice 15 found that SGLang 0.5.23 drops the seed outside its
   deterministic mode and SGLang 1.0.0 keeps it (without speculative decoding). So the seeded
@@ -391,7 +392,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   deterministic cells run on that current release only. The current releases are chosen in this
   slice, after reading their docs pages for the mode, and written into `matrix.py` with the date.
   The pins used by the performance cells do not change. Correctness cells are added to
-  `matrix.py` with their own time and cost estimate. Test: pure functions only (commands,
+  `matrix.py` with their own time and cost estimate. Each correctness cell names its sampling
+  profile (slice 19: `greedy` and `seeded`), and the estimate counts both. Test: pure functions only (commands,
   environment, package list per version, cell list, estimate). If this is too much for one
   review, the version part is split off as its own slice (rule 9).
 - [ ] **21. Scout 4.** First, the thread follow-up left by slice 15: read every candidate page
@@ -651,3 +653,21 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   Slice 20 adds `NEIGHBOUR_CONDITIONS` to the correctness cells and their cost estimate, and
   slice 22's entry point runs them after `CONDITIONS`. The Dec 15 smoke request was refused at the
   token check, for the ninth day. No slice was added or removed, and the end date did not move.
+- **Dec 16, 2026 (slice 19).** Slice 19's code is in. `correctness_client.PROFILES`: `greedy`
+  (temperature 0, top_p 1) and `seeded` (temperature 0.8, top_p 0.95; top_p below 1 puts it on the
+  top-p path that vLLM 71701 found batch-dependent once). These values are a choice made in this
+  slice, not taken from either engine. Requests send `temperature`, `top_p` and `seed`, the
+  OpenAI completions fields; for vLLM they were read today in the 0.35.0 source
+  (`CompletionRequest` has all three, and `v1/worker/gpu/sample/states.py` keeps a per-request
+  seed in default mode); for SGLang, slice 15 read that the completions route passes `seed` on.
+  The vLLM pin 0.20.2 was not read. Every result file's `settings` now has `profile` and `top_p`,
+  so files of different profiles are never compared, and a new `expectation` field says what a
+  mismatch means: `report` only for the seeded profile on SGLang default mode before 1.0.0
+  (SGLang 48474), `fail` everywhere else, including any engine or version not understood. The
+  comparison carries `expectation` in its reference block and prints a line when it is
+  `report`; its verdict does not read it yet, slice 32 does. The command takes `--profile` in
+  place of `--temperature`. The mock honours `temperature` and `top_p` (a missing temperature is
+  greedy, so older requests keep their output) and has a script key `drop_seed`. Slice 20 names
+  the profile in every correctness cell and counts both in the estimate; slice 22 runs each cell
+  with its profile. The Dec 16 smoke request was refused at the token check, for the tenth day.
+  No slice was added or removed, and the end date did not move.

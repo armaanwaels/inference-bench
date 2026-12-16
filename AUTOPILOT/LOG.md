@@ -27,6 +27,13 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
   should move instead, say so before slice 20, due Dec 15, 2026. Moving a pin changes what the
   old one-run-per-cell numbers can be compared with.
 
+- **Dec 16, 2026. STILL NEEDED (tenth day): the Modal secrets are still not Modal tokens.** The
+  Dec 16 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 15
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project: repeats r01 to r05 are all waiting, and the first correctness
+  request (slice 22, due Dec 19) will wait too. The fix is the one in the Dec 8 notice below.
+
 - **Dec 15, 2026. STILL NEEDED (ninth day): the Modal secrets are still not Modal tokens.** The
   Dec 15 smoke request was refused at 23:18 UTC for the same two reasons as on Dec 8 to Dec 14
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1599,5 +1606,110 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   the one thing blocking GPU runs, now for the ninth day.
 - Optional, before slice 20 on Dec 17: decide whether the engine pins should move (see the Nov 27
   notice). The plan as written keeps them.
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
+  can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 18) needs this.
+
+## Dec 16, 2026: slice 19 (sampling profiles; new smoke request)
+
+**Actions result of the last push**
+
+- Run 49673512236, workflow `test`, on `autopilot` at a81f33d (Dec 15 log): concluded success.
+- Run 49673512295, workflow `loadgen-mock`, on `autopilot` at a81f33d: concluded success.
+- The Dec 15 `gpu-run` run 49672345198 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:19 UTC, so the request went first. The suite passed on a81f33d plus the
+  request file (609 passed, 8 skipped, Python 3.11), and the local budget check
+  (`python bench/gpu_request.py check runs/requests/2026-12-16-smoke.json`) said go: estimate and
+  worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-16-smoke.json` (kind `smoke`, limit 30 minutes) in commit a969cb4.
+- Run 49930444014, workflow `gpu-run`, on a969cb4: concluded failure, as expected for a refusal.
+  Started 23:20:23 UTC, ended 23:21:04 UTC. The driver refused at the token check:
+  "MODAL_TOKEN_ID does not start with ak-" and "MODAL_TOKEN_SECRET does not start with as-".
+  `modal` was never called.
+- The commit step pushed d263866 with the run record `results/runs/2026-12-16-smoke.json` only.
+  No ledger row; `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on a969cb4: concluded success (runs 49930443901 and 49930443949).
+
+**Slice 19 done (code)**
+
+- `bench/correctness_client.py`: `PROFILES` with `greedy` (temperature 0, top_p 1) and `seeded`
+  (temperature 0.8, top_p 0.95). These values are this slice's choice. `Settings` gains `top_p`
+  (above 0, at most 1), `Settings.for_profile(name, ...)` and a `profile` property (`greedy`,
+  `seeded`, or `custom` for anything else). `settings` in every result file now holds `profile`
+  and `top_p` as well, so files of different profiles are never compared. Request bodies, batch
+  bodies and background bodies send `temperature`, `top_p` and `seed`.
+- Request fields checked today in the vLLM 0.35.0 source archive from PyPI:
+  `vllm/entrypoints/openai/completion/protocol.py` has `seed` (line 71), `temperature` (76) and
+  `top_p` (77); `vllm/v1/worker/gpu/sample/states.py` stores the request's seed per request and
+  draws a random one only when none is set (lines 54 to 58). The vLLM pin 0.20.2 was not read, so
+  whether it keeps the seed the same way is UNVERIFIED; its correctness cells keep the strict
+  rule, and a mismatch there is a finding.
+- New `expectation(settings, engine)`, written into every result file: `{"mismatch": "fail" or
+  "report", "reason"}`. `report` only for the seeded profile on SGLang default mode before 1.0.0
+  (0.5.2 and 0.5.23 drop the seed outside deterministic mode, SGLang 48474, read in slice 15).
+  Greedy, vLLM, SGLang deterministic mode, SGLang 1.0.0 and later, and any engine or version not
+  understood: `fail`.
+- The command takes `--profile greedy|seeded` (default greedy) in place of `--temperature`.
+  Nothing else in the repository used `--temperature`.
+- `bench/correctness_compare.py`: the reference block of a comparison carries `expectation`, and
+  the text report shows profile and top_p and adds a line when mismatches are only reported. The
+  verdict is unchanged and still strict; slice 32 reads `expectation`.
+- `bench/mock_server.py`: requests may send `temperature` (at least 0, finite) and `top_p` (above
+  0, at most 1); other values get HTTP 400. Sampled output (temperature above 0) depends on
+  temperature and top_p as well as prompt, seed and position. A missing temperature counts as
+  greedy, so requests that send none (and the Go load generator, which sends 0) keep the output
+  they had. New script key `drop_seed` (true or false): sampled requests get a fresh random seed,
+  like an engine that ignores the per-request seed; greedy requests are untouched.
+- Commit bcfba9b (rebased on the workflow's d263866).
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 16)**
+
+- Slice 19 marked done. Slice 20 names the profile in every correctness cell and counts both
+  profiles in the estimate; slice 22 runs each cell with its profile. No slice added or removed;
+  end date still Jan 3, 2027.
+
+**Tests**
+
+- New `tests/test_correctness_profiles.py`, 47 tests, written first and seen failing (the file
+  stopped at collection: `Settings` had no `for_profile`). They cover: the mock repeats sampled
+  output with the same seed and not with another; temperature and top_p change sampled output; a
+  missing temperature is greedy and keeps the old output; bad temperature and top_p values get
+  400; `drop_seed` makes sampled output unrepeatable and leaves greedy output alone, and must be
+  true or false; the profiles, `for_profile`, the `profile` name and the settings record; bad
+  top_p values are refused; every body carries the profile's settings; `expectation` for 14
+  engine, version, mode and profile cases; the reason names 48474; result files carry profile and
+  expectation; the seeded profile passes every planned condition on the clean mock; it catches a
+  server that drops the seed (every output a mismatch) while the greedy profile does not; files
+  of different profiles are refused by the comparison; the command with `--profile`, its default,
+  and its refusal of an unknown profile and of `--temperature`.
+- Two slice 16 tests in `tests/test_correctness_client.py` pinned the old settings and request
+  shape; they were updated to the new shape (`profile`, `top_p`, `expectation`).
+- The new file with the other correctness and mock tests was run 8 times in a row: 277 passed
+  each time.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 656 passed, 8 skipped, before and after
+  the rebase.
+- `uv run --python 3.13 pytest -q`: 656 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 38 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the first notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 20: engine modes and engine versions (server commands and environment per mode, the
+  current releases chosen and written into `matrix.py` with the date, correctness cells with
+  their profile and estimate). The day's request is a new smoke request if the secrets are still
+  wrong, or r01 if one has succeeded.
+- Dec 17 rule check (it applies from tomorrow): `UPSTREAM.md` lists three candidates with
+  reproduction steps (commands, not yet run for this project), so no notice is needed.
+
+**Armaan must do**
+
+- Replace both Modal secrets with a real Modal token id (`ak-...`) and secret (`as-...`). Still
+  the one thing blocking GPU runs, now for the tenth day.
+- Optional, before slice 20 tomorrow (Dec 17): decide whether the engine pins should move (see
+  the Nov 27 notice). The plan as written keeps them.
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
   can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 18) needs this.
