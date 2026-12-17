@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 from dataclasses import dataclass, replace
 
 MODEL = "Qwen/Qwen2.5-7B-Instruct"
@@ -35,6 +36,83 @@ SMOKE_TIMEOUT_S = 600
 
 # Repeated passes are written to results/repeats/r01/ to r99/, one directory per pass.
 MAX_REPEAT_INDEX = 99
+
+# Engine versions. The performance cells run on the pins and nothing else. The correctness cells
+# also run on one current release of each engine, the newest final release on PyPI on the date
+# below. Any other version is refused until someone has read what it needs.
+ENGINE_PINS = {"vllm": "0.20.2", "sglang": "0.5.2"}
+CURRENT_RELEASES = {"vllm": "0.35.0", "sglang": "1.0.0"}
+CURRENT_RELEASES_READ = "2026-12-17"
+
+# Engine modes. "deterministic" is each engine's batch-invariant mode: an environment variable in
+# vLLM, a server flag in SGLang. The SGLang attention backend is named so that it is on record.
+# fa3 is what SGLang 1.0.0 itself picks in this mode for Hopper and older cards, the L4 included.
+MODES = ("default", "deterministic")
+DETERMINISTIC_ENV = {"vllm": {"VLLM_BATCH_INVARIANT": "1"}, "sglang": {}}
+DETERMINISTIC_FLAGS = {
+    "vllm": [],
+    "sglang": ["--enable-deterministic-inference", "--attention-backend", "fa3"],
+}
+NO_DETERMINISTIC_MODE = {("sglang", "0.5.2")}  # the flag first ships in 0.5.3
+
+# Correctness cells. This file is copied into the Modal images alone, so it cannot import
+# correctness_client.py; tests/test_correctness_cells.py checks that these match the client.
+CORRECTNESS_PROFILES = ("greedy", "seeded")
+CORRECTNESS_MAX_TOKENS = 64
+CORRECTNESS_PROMPTS = 14
+# One entry per condition pass: outputs running at once, outputs sent, background streams.
+CORRECTNESS_CONDITIONS = ((4, 16, 0), (16, 16, 0), (8, 14, 0), (32, 32, 0), (8, 14, 0), (8, 14, 4))
+# Two reference passes, each on its own fresh engine process. The conditions run on the second.
+CORRECTNESS_ENGINE_STARTS = 2
+# An assumption, not a measurement: nobody has timed deterministic mode on an L4 for this project.
+DETERMINISTIC_SLOWDOWN = 3.0
+
+
+@dataclass(frozen=True)
+class EngineImage:
+    """What to install for one engine version. cuda_base is None when plain Debian is enough."""
+
+    packages: tuple[str, ...]
+    cuda_base: str | None = None
+
+
+# The pins keep the packages the one-run-per-cell results were made with. The current releases
+# need a newer huggingface_hub than 0.36.0 (1.31 or later), so they choose their own. SGLang
+# compiles FlashInfer kernels at startup and needs nvcc, so it starts from a CUDA devel image of
+# the CUDA major version its torch is built for (2.8.0: CUDA 12, 2.14.1: CUDA 13).
+ENGINE_IMAGES = {
+    ("vllm", "0.20.2"): EngineImage(("vllm==0.20.2", "huggingface_hub[hf_transfer]==0.36.0")),
+    ("sglang", "0.5.2"): EngineImage(
+        ("sglang[all]==0.5.2", "huggingface_hub[hf_transfer]==0.36.0"), "nvidia/cuda:12.8.1-devel-ubuntu22.04"
+    ),
+    ("vllm", "0.35.0"): EngineImage(("vllm==0.35.0",)),
+    ("sglang", "1.0.0"): EngineImage(("sglang==1.0.0",), "nvidia/cuda:13.2.1-devel-ubuntu24.04"),
+}
+
+
+def engine_image(engine: str, version: str) -> EngineImage:
+    if (engine, version) not in ENGINE_IMAGES:
+        raise ValueError(f"no image is defined for {engine} {version}")
+    return ENGINE_IMAGES[(engine, version)]
+
+
+def _check_mode(engine: str, mode: str) -> None:
+    if engine not in ENGINE_PINS:
+        raise ValueError(f"unknown engine {engine!r}")
+    if mode not in MODES:
+        raise ValueError(f"unknown mode {mode!r}, expected one of {', '.join(MODES)}")
+
+
+def mode_flags(engine: str, mode: str) -> list[str]:
+    """Server flags a mode adds."""
+    _check_mode(engine, mode)
+    return list(DETERMINISTIC_FLAGS[engine]) if mode == "deterministic" else []
+
+
+def mode_env(engine: str, mode: str) -> dict[str, str]:
+    """Environment variables a mode sets for the server process."""
+    _check_mode(engine, mode)
+    return dict(DETERMINISTIC_ENV[engine]) if mode == "deterministic" else {}
 
 
 @dataclass(frozen=True)
@@ -104,7 +182,10 @@ def estimate(cells: list[Cell], repeats: int = 1) -> dict[str, float]:
     if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
         raise ValueError(f"repeats must be a whole number above zero, got {repeats!r}")
     bench_seconds = sum(c.estimated_seconds() for c in cells) * repeats
-    startup_seconds = engine_starts(cells) * ENGINE_START_SECONDS * repeats
+    return _priced(bench_seconds, engine_starts(cells) * ENGINE_START_SECONDS * repeats)
+
+
+def _priced(bench_seconds: float, startup_seconds: float) -> dict[str, float]:
     total_seconds = bench_seconds + startup_seconds
     gpu = total_seconds * GPU_USD_PER_SECOND[GPU]
     cpu = total_seconds * (CONTAINER_CORES * CPU_USD_PER_CORE_SECOND + CONTAINER_GIB * MEM_USD_PER_GIB_SECOND)
@@ -118,11 +199,98 @@ def estimate(cells: list[Cell], repeats: int = 1) -> dict[str, float]:
     }
 
 
+@dataclass(frozen=True)
+class CorrectnessCell:
+    """One engine version in one mode with one sampling profile.
+
+    Prefix caching is off in every cell. With it on, the reference pass would fill the cache the
+    condition passes then read, so a mismatch could come from the cache and not from batching.
+    """
+
+    engine: str
+    version: str
+    mode: str
+    profile: str
+
+    def __post_init__(self):
+        _check_mode(self.engine, self.mode)
+        engine_image(self.engine, self.version)
+        if self.mode == "deterministic" and (self.engine, self.version) in NO_DETERMINISTIC_MODE:
+            raise ValueError(f"{self.engine} {self.version} has no deterministic mode")
+        if self.profile not in CORRECTNESS_PROFILES:
+            raise ValueError(f"unknown profile {self.profile!r}, expected one of {', '.join(CORRECTNESS_PROFILES)}")
+
+    @property
+    def name(self) -> str:
+        return f"{self.engine}-{self.version}-{self.mode}-{self.profile}"
+
+    def engine_record(self) -> dict[str, str]:
+        """The "engine" field of the result files (bench/correctness_client.py)."""
+        return {"name": self.engine, "version": self.version, "mode": self.mode}
+
+    def estimated_seconds(self) -> float:
+        """Two reference passes, each with its cold request, then every condition pass."""
+
+        def seconds(at_once: int, outputs: int, background: int) -> float:
+            rate = min(SINGLE_STREAM_TOKENS_PER_S, SATURATION_TOKENS_PER_S / (at_once + background))
+            return math.ceil(outputs / at_once) * CORRECTNESS_MAX_TOKENS / rate
+
+        total = CORRECTNESS_ENGINE_STARTS * seconds(1, CORRECTNESS_PROMPTS + 1, 0)
+        total += sum(seconds(*condition) for condition in CORRECTNESS_CONDITIONS)
+        return total * (DETERMINISTIC_SLOWDOWN if self.mode == "deterministic" else 1.0)
+
+
+def correctness_cells() -> list[CorrectnessCell]:
+    """Every mode of the pin and of the current release of each engine, with both profiles."""
+    return [
+        CorrectnessCell(engine, version, mode, profile)
+        for engine in ENGINE_PINS
+        for version in (ENGINE_PINS[engine], CURRENT_RELEASES[engine])
+        for mode in MODES
+        if mode == "default" or (engine, version) not in NO_DETERMINISTIC_MODE
+        for profile in CORRECTNESS_PROFILES
+    ]
+
+
+def correctness_estimate(cells: list[CorrectnessCell]) -> dict[str, float]:
+    """Time and cost. Cells that differ only in profile share their engine processes."""
+    if not cells:
+        raise ValueError("no cells to estimate")
+    servers = {(c.engine, c.version, c.mode) for c in cells}
+    startup_seconds = len(servers) * CORRECTNESS_ENGINE_STARTS * ENGINE_START_SECONDS
+    return _priced(sum(c.estimated_seconds() for c in cells), startup_seconds)
+
+
+def _print_correctness(as_json: bool) -> None:
+    cells = correctness_cells()
+    est = correctness_estimate(cells)
+    if as_json:
+        import json
+
+        print(json.dumps({"cells": [c.__dict__ for c in cells], "estimate": est}, indent=2))
+        return
+    print(f"model {MODEL}, dtype {DTYPE}, GPU {GPU}, max_tokens {CORRECTNESS_MAX_TOKENS}, prefix caching off")
+    print(f"current releases read on {CURRENT_RELEASES_READ}\n")
+    print(f"{'correctness cell':<44} {'est. seconds':>13}")
+    for c in cells:
+        print(f"{c.name:<44} {c.estimated_seconds():>13.0f}")
+    print(f"\n{est['total_seconds'] / 60:.1f} GPU-minutes with engine starts, ${est['total_usd']:.2f}")
+    print(
+        f"Times are estimates. Deterministic mode is assumed {DETERMINISTIC_SLOWDOWN:.0f} times slower, not measured."
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true", help="print the matrix as JSON")
     ap.add_argument("--repeats", type=int, default=1, help="number of passes over the matrix (default 1)")
+    ap.add_argument("--correctness", action="store_true", help="print the correctness cells instead")
     args = ap.parse_args()
+    if args.correctness:
+        if args.repeats != 1:
+            ap.error("--repeats does not apply to the correctness cells")
+        _print_correctness(args.json)
+        return
 
     cells = matrix()
     try:

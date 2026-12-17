@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from matrix import (  # noqa: E402
     DTYPE,
+    ENGINE_PINS,
     FUNCTION_TIMEOUT_S,
     GPU,
     MAX_REPEAT_INDEX,
@@ -25,7 +26,9 @@ from matrix import (  # noqa: E402
     SMOKE_TIMEOUT_S,
     WARMUP,
     Cell,
+    engine_image,
     estimate,
+    mode_flags,
     repeat_name,
     select,
 )
@@ -42,11 +45,15 @@ RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 vol = modal.Volume.from_name("inference-bench", create_if_missing=True)
 
 
-def _image(*packages: str) -> modal.Image:
+def _engine_image(engine: str, version: str) -> modal.Image:
+    """The image of one engine version, from matrix.ENGINE_IMAGES. The order of the layers is fixed."""
+    spec = engine_image(engine, version)
+    if spec.cuda_base:
+        image = modal.Image.from_registry(spec.cuda_base, add_python="3.11").apt_install("curl", "libnuma1")
+    else:
+        image = modal.Image.debian_slim(python_version="3.11").apt_install("curl")
     return (
-        modal.Image.debian_slim(python_version="3.11")
-        .apt_install("curl")
-        .pip_install(*packages)
+        image.pip_install(*spec.packages)
         .env({"HF_HOME": "/vol/hf", "TOKENIZERS_PARALLELISM": "false"})
         .add_local_file(LOADGEN, "/usr/local/bin/loadgen", copy=True)
         # modal_app.py lands in /root on its own; matrix.py has to be asked for.
@@ -54,18 +61,8 @@ def _image(*packages: str) -> modal.Image:
     )
 
 
-# SGLang's FlashInfer backend compiles kernels at startup, so it needs nvcc from a devel base.
-CUDA_DEVEL_TAG = "nvidia/cuda:12.8.1-devel-ubuntu22.04"
-
-vllm_image = _image("vllm==0.20.2", "huggingface_hub[hf_transfer]==0.36.0")
-sglang_image = (
-    modal.Image.from_registry(CUDA_DEVEL_TAG, add_python="3.11")
-    .apt_install("curl", "libnuma1")
-    .pip_install("sglang[all]==0.5.2", "huggingface_hub[hf_transfer]==0.36.0")
-    .env({"HF_HOME": "/vol/hf", "TOKENIZERS_PARALLELISM": "false"})
-    .add_local_file(LOADGEN, "/usr/local/bin/loadgen", copy=True)
-    .add_local_file("bench/matrix.py", "/root/matrix.py", copy=True)
-)
+vllm_image = _engine_image("vllm", ENGINE_PINS["vllm"])
+sglang_image = _engine_image("sglang", ENGINE_PINS["sglang"])
 cpu_image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("huggingface_hub[hf_transfer]==0.36.0")
@@ -127,14 +124,15 @@ def _environment(engine: str) -> dict:
     snapshots = Path("/vol/hf/hub") / f"models--{MODEL.replace('/', '--')}" / "snapshots"
     if snapshots.exists():
         revision = next((d.name for d in snapshots.iterdir() if d.is_dir()), "")
+    installed = version(engine)
     return {
         "engine": engine,
-        "engine_version": version(engine),
+        "engine_version": installed,
         "torch_version": version("torch"),
         "gpu_name": gpu[0] if gpu else "",
         "driver_version": gpu[1] if len(gpu) > 1 else "",
         "gpu_memory_total": gpu[2] if len(gpu) > 2 else "",
-        "cuda_base_image": CUDA_DEVEL_TAG if engine == "sglang" else "debian_slim (prebuilt kernels)",
+        "cuda_base_image": engine_image(engine, installed).cuda_base or "debian_slim (prebuilt kernels)",
         "model": MODEL,
         "model_revision": revision,
         "dtype": DTYPE,
@@ -143,7 +141,9 @@ def _environment(engine: str) -> dict:
     }
 
 
-def _server_command(engine: str, prefix_caching: bool) -> list[str]:
+def _server_command(engine: str, prefix_caching: bool, mode: str = "default") -> list[str]:
+    """Start command. A mode may also need environment variables: matrix.mode_env."""
+    extra = mode_flags(engine, mode)
     if engine == "vllm":
         cmd = [
             sys.executable,
@@ -160,7 +160,7 @@ def _server_command(engine: str, prefix_caching: bool) -> list[str]:
             "--gpu-memory-utilization",
             str(GPU_MEMORY_FRACTION),
         ]
-        return cmd if prefix_caching else cmd + ["--no-enable-prefix-caching"]
+        return cmd + ([] if prefix_caching else ["--no-enable-prefix-caching"]) + extra
     if engine == "sglang":
         cmd = [
             sys.executable,
@@ -177,7 +177,7 @@ def _server_command(engine: str, prefix_caching: bool) -> list[str]:
             "--mem-fraction-static",
             str(GPU_MEMORY_FRACTION),
         ]
-        return cmd if prefix_caching else cmd + ["--disable-radix-cache"]
+        return cmd + ([] if prefix_caching else ["--disable-radix-cache"]) + extra
     raise ValueError(engine)
 
 
