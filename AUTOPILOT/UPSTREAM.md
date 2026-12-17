@@ -203,7 +203,7 @@ Checked on Nov 27, 2026 against the release files on PyPI, not against memory.
 | Pinned in this repository | 0.20.2 | 0.5.2 |
 | Pin released on PyPI | May 10, 2026 | Sep 11, 2025 |
 | Newest release on PyPI on Nov 27, 2026 | 0.34.0 (Nov 16, 2026) | 0.5.23 (Oct 30, 2026) |
-| Newest release on PyPI on Dec 11, 2026 | 0.35.0 (Dec 8, 2026) | 1.0.0 (Dec 1, 2026) |
+| Newest release on PyPI on Dec 11 and Dec 17, 2026 | 0.35.0 (Dec 8, 2026) | 1.0.0 (Dec 1, 2026) |
 | Deterministic mode | `VLLM_BATCH_INVARIANT=1` | `--enable-deterministic-inference` |
 | Does the pin have it | Yes | **No** |
 
@@ -234,6 +234,18 @@ and forces the sampling backend to `pytorch`. 0.5.3 also ships
 `python3 -m sglang.test.test_deterministic --n-trials <n> --test-mode <single|mixed|prefix>`,
 which sends the same prompt in random batch sizes to a running server and counts unique outputs.
 Later releases were not opened today, so what the mode accepts in 0.5.23 is not recorded yet.
+
+**Current releases, read on Dec 17, 2026 (slice 20)** in the 0.35.0 source archive and the 1.0.0
+wheel on PyPI:
+
+- vLLM 0.35.0: `VLLM_BATCH_INVARIANT=1` is still the only switch, and its docs page still says
+  "NVIDIA GPUs with compute capability 8.0 or higher" and lists `Qwen/Qwen2.5-7B-Instruct` as tested.
+  `python -m vllm.entrypoints.openai.api_server` still works but warns that it goes away in 0.37.0
+  in favour of `vllm serve`.
+- SGLang 1.0.0: `--enable-deterministic-inference` accepts the attention backends `ascend`, `fa3`,
+  `fa4`, `flashinfer`, `intel_xpu` and `triton`. With none given it picks `fa3` on "Hopper (SM90)
+  and older architectures". The radix cache stays on for `ascend`, `fa3`, `fa4` and `triton` and is
+  turned off for the others. The sampling backend is forced to `pytorch`.
 
 **What follows for this project.** The SGLang half of the correctness suite cannot test a
 deterministic mode on the pin. PLAN.md slice 20 now says how this is handled. Also worth

@@ -23,7 +23,29 @@ Each entry has:
 
 ## Entries
 
-None. Nothing is waiting for Armaan.
+### 1. Replace the two Modal secrets
+
+- **Added**: Dec 17, 2026, slice 20. The problem itself dates from Dec 7.
+- **Why the workflow cannot do it**: only the owner can create a Modal token and set a repository
+  secret. The autopilot never sees or types a token.
+- **Needs**: a Modal login, and the GitHub CLI logged in as the owner (or the GitHub settings page).
+- **Commit to run from**: any. Nothing in the repository is used.
+- **Commands**: they spend nothing. Each `gh` command asks for the value, so the token does not end
+  up in the shell history.
+
+  ```
+  modal token new
+  gh secret set MODAL_TOKEN_ID --repo armaanwaels/inference-bench
+  gh secret set MODAL_TOKEN_SECRET --repo armaanwaels/inference-bench
+  ```
+
+  `modal token new` writes the token to `~/.modal.toml`. Paste `token_id` (starts with `ak-`) at the
+  first prompt and `token_secret` (starts with `as-`) at the second.
+- **Expected files**: none by hand. The next daily run pushes a smoke request, and the workflow then
+  commits `results/runs/<date>-smoke.json` with outcome `success` and a new row in
+  `results/SPEND.md`.
+- **Then**: nothing to commit.
+- **Status**: open.
 
 ## What could land here
 

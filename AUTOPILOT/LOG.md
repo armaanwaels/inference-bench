@@ -4,6 +4,19 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 17, 2026. STILL NEEDED (eleventh day): the Modal secrets are still not Modal tokens.** The
+  Dec 17 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 16
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. The exact commands for the fix are now entry 1 in `RUN_THESE.md`.
+
+- **Dec 17, 2026. Upstream rule check: steps exist, but no reproduction has been run.**
+  `UPSTREAM.md` has three vLLM candidates (40896, 58899, 27433) with exact reproduction commands,
+  which is what the rule in this project asks for. None of them has been run by this project, because
+  every GPU run waits for the Modal secrets, and their status was last read on Dec 4, because the
+  issue pages cannot be fetched in the scheduled run. So no bug has been confirmed here yet. If the
+  stop rule for this date means a confirmed bug, it is not met, and whether to go on is Armaan's call.
+
 - **Nov 26, 2026. Go tests cannot run in the cloud run.** `go.mod` asks for Go 1.27.1, the cloud
   run has Go 1.24.7, and the session's network policy refuses the toolchain download (host
   `proxy.golang.org`). This was not worked around. The plan changes no Go code, and GitHub Actions
@@ -1713,3 +1726,75 @@ A reading slice. No code changed, so there was no new test to write first. Only 
   the Nov 27 notice). The plan as written keeps them.
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices
   can read the issue trackers (see the Dec 11 notice). Slice 21 (Dec 18) needs this.
+
+## Dec 17, 2026: slice 20 (engine modes, engine versions, correctness cells; new smoke request)
+
+**Actions result of the last push**
+
+- Run 49932974633, workflow `test`, on `autopilot` at 2abdbfb (Dec 16 log): concluded success.
+- Run 49932974614, workflow `loadgen-mock`, on `autopilot` at 2abdbfb: concluded success.
+- The Dec 16 `gpu-run` run 49930444014 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The suite passed on 2abdbfb plus the request file (657 passed, 8 skipped, Python 3.11), and the
+  local budget check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-17-smoke.json` (kind `smoke`, limit 30 minutes) in commit fa79449.
+- Run 50182069074, workflow `gpu-run`, on fa79449: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:35 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 772c4ec with `results/runs/2026-12-17-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on fa79449: concluded success (runs 50182069039 and 50182069363).
+
+**Slice 20 done (code)**
+
+- `bench/matrix.py`: `ENGINE_PINS`, `CURRENT_RELEASES` (vllm 0.35.0, sglang 1.0.0, read on PyPI
+  today), `engine_image` (packages and CUDA base per version; a version nobody checked is
+  refused), `mode_flags` and `mode_env`, `CorrectnessCell`, `correctness_cells` (14 cells) and
+  `correctness_estimate`. `python bench/matrix.py --correctness` prints them and spends nothing.
+- `bench/modal_app.py`: both engine images come from one function, `_engine_image(engine, version)`.
+  `_server_command` takes a mode. No Modal function uses the current releases yet; slice 22 adds
+  that. Packages, base image and commands of the performance cells did not change.
+- Read today in the release files on PyPI: the vLLM 0.35.0 docs page and server flags, and the
+  SGLang 1.0.0 argument handling for deterministic mode. Details are in `UPSTREAM.md`.
+- Modal's CUDA page, as returned by the Context7 documentation index: driver API version 13.5, so a
+  CUDA 13 image is allowed.
+- UNVERIFIED: whether the image tag `nvidia/cuda:13.2.1-devel-ubuntu24.04` exists, whether the two
+  current images build, and whether SGLang's `fa3` backend runs on an L4.
+- Fetching three pages (Modal's CUDA guide, Docker Hub tags, SGLang's deterministic inference page)
+  needed an approval that nobody was there to give, so they were not read directly.
+- Commit decc0e5.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 17)**
+
+- Slice 20 marked done. vLLM correctness is two requests, one per version. Slice 22 also smoke
+  checks the current images before any correctness request. No slice added or removed; end date
+  still Jan 3, 2027.
+
+**Tests**
+
+- New `tests/test_correctness_cells.py`, 30 tests, written first and seen failing (30 failed). They
+  cover: pins and current releases; the pin images install what they did before; unchecked versions
+  are refused; flags and environment per mode; the performance server commands did not change; which
+  cells exist, and that the SGLang pin has no deterministic cell; only the seeded cell on the SGLang
+  pin is report only; the estimate's passes match what the client sends; both profiles share the
+  engine starts; each planned request fits under 60 minutes; the command line.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 687 passed, 8 skipped.
+- `uv run --python 3.13 pytest -q`: 687 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 39 files already formatted.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 21: Scout 4 (read the candidate pages again if they can be fetched, then write the
+  reproduction steps as commands of the correctness suite). The day's request is a new smoke request
+  if the secrets are still wrong, or r01 if one has succeeded.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Read the upstream notice of today at the top and decide whether the Dec 17 stop rule is met.
+- Optional: allow web page fetches for this scheduled task, so slice 21 tomorrow can read the issue
+  trackers (see the Dec 11 notice).

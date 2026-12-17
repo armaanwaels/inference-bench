@@ -125,8 +125,9 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | smoke | 12 | Does the workflow build, reach Modal, commit files and write the ledger | no GPU, about a cent of CPU |
 | repeats r01 | 13b | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
 | repeats r02, r03, r04, r05 | 14, 16, 17, 18b | More passes for the intervals, one pass per request | 0.55 dollars each |
-| correctness, vLLM | 22 | Does output change with batch size, in default and batch-invariant mode, on the pin and on one current release | set in slice 20, at most 1.24 dollars a request |
-| correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on one current release | set in slice 20, at most 1.24 dollars a request |
+| correctness, vLLM 0.35.0 | 22 | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
+| correctness, vLLM 0.20.2 | day after | The same on the pin (both versions in one request would pass the 60 minute cap) | 36 GPU minutes, 0.75 dollars |
+| correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on 1.0.0 | 48 GPU minutes, 1.00 dollars |
 | candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
 
 One pass per request keeps every request well under the 60 minute cap. If a correctness request
@@ -382,7 +383,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   profile on SGLang default mode is reported, not failed, on 0.5.2 and 0.5.23, and is a real
   check on 1.0.0 and later. The profile is part of every record and of the hash input description.
   Test: the mock honours the seed, same seed matches, different seeds differ.
-- [ ] **20. Engine modes and engine versions.** Server commands and environment for each engine in
+- [x] **20. Engine modes and engine versions.** Done Dec 17, 2026 (code; the day's request was a
+  smoke request, refused at the token check, see the Dec 17 edit). Server commands and environment for each engine in
   default mode and in deterministic mode (`VLLM_BATCH_INVARIANT=1`;
   `--enable-deterministic-inference` with a supported attention backend). The pinned sglang 0.5.2
   has no deterministic mode (slice 2), so every correctness cell names its engine version, and the
@@ -408,7 +410,11 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   passes, both with `--fresh-server`, slice 18a), runs the correctness client next to it and writes
   `results/correctness/<engine>-<mode>.json`. Nothing launches without `--confirm`. The run
   driver learns the request kind. Test: argument building and file naming. The request covers
-  vLLM in default and batch-invariant mode.
+  vLLM 0.35.0 in default and batch-invariant mode; the pin 0.20.2 is a second request on a later
+  day (slice 20). The entry point sets `matrix.mode_env` for the server process, passes the mode to
+  `_server_command`, runs with prefix caching off and records the mode, flags and environment
+  variables. The smoke check also covers the images of the two current releases, and no
+  correctness request is pushed before that smoke check has succeeded.
 - [ ] **23. Correctness section of the report. Request: correctness, SGLang.** `report.py` adds a
   correctness section from the files in `results/correctness/`: mismatches per engine, mode and
   condition. With no files the output is unchanged. Test: fixtures. The real section is generated
@@ -671,3 +677,20 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   the profile in every correctness cell and counts both in the estimate; slice 22 runs each cell
   with its profile. The Dec 16 smoke request was refused at the token check, for the tenth day.
   No slice was added or removed, and the end date did not move.
+- **Dec 17, 2026 (slice 20).** Slice 20's code is in. Current releases, read on PyPI on Dec 17:
+  vllm 0.35.0 (uploaded Dec 8) and sglang 1.0.0 (uploaded Dec 1). `matrix.py` holds the pins, the
+  current releases with the date, one image description per version, the flags and environment of
+  each mode, and 14 correctness cells (7 engine, version and mode combinations, each with both
+  profiles). `modal_app.py` builds its images from those descriptions; the packages, base image and
+  server commands of the performance cells did not change. Choices made in this slice: 64 output
+  tokens; prefix caching off in every correctness cell, because with it on the reference pass
+  fills the cache the condition passes read, and a mismatch could come from the cache and not from
+  batching (slice 21 decides whether vLLM 40896 needs a cell with the cache on); SGLang
+  deterministic mode names the attention backend `fa3`, the one SGLang 1.0.0 picks itself for
+  Hopper and older cards. The estimate assumes deterministic mode is 3 times slower. That is an
+  assumption, not a measurement. All 14 cells: 120 GPU minutes, 2.49 dollars, in three requests.
+  vLLM needs two requests, one per version, so the planned requests table has one more row. Not
+  verified: whether the tag `nvidia/cuda:13.2.1-devel-ubuntu24.04` exists (Docker Hub is not
+  reachable from the cloud run) and whether `fa3` runs on an L4; slice 22's smoke check answers the
+  first at no GPU cost. The Dec 17 smoke request was refused at the token check, for the eleventh
+  day. No slice was added or removed, and the end date did not move.
