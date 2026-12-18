@@ -4,6 +4,22 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 18, 2026. STILL NEEDED (twelfth day): the Modal secrets are still not Modal tokens.** The
+  Dec 18 smoke request was refused at 23:30 UTC for the same two reasons as on Dec 8 to Dec 17
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. The first correctness request (slice 22, due Dec 19) will wait too.
+  The exact commands for the fix are entry 1 in `RUN_THESE.md`.
+
+- **Dec 18, 2026. Upstream rule check: steps exist, still no reproduction has been run, and the issue
+  pages are unread since Dec 4.** The commands for vLLM 40896 and 58899 are now tested against the
+  mock, but nobody has run them against vLLM. Every page fetch today needed an approval that nobody
+  was there to give. Open the page of an issue before choosing it.
+
+- **Dec 18, 2026. vLLM 0.35.0 runs this repository's model on other code than the pin.** It serves
+  Qwen2.5 through the generic Transformers backend, and 0.20.2 uses vLLM's own model. A difference
+  between the two releases can come from that. No action is needed; later reports will say so.
+
 - **Dec 17, 2026. STILL NEEDED (eleventh day): the Modal secrets are still not Modal tokens.** The
   Dec 17 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 16
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1798,3 +1814,78 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 - Read the upstream notice of today at the top and decide whether the Dec 17 stop rule is met.
 - Optional: allow web page fetches for this scheduled task, so slice 21 tomorrow can read the issue
   trackers (see the Dec 11 notice).
+
+## Dec 18, 2026: slice 21 (Scout 4, in part; new smoke request; three racy tests fixed)
+
+**Actions result of the last push**
+
+- Run 50183800246, workflow `test`, on `autopilot` at 87402f1 (Dec 17 log): concluded success.
+- Run 50183800143, workflow `loadgen-mock`, on `autopilot` at 87402f1: concluded success.
+- The Dec 17 `gpu-run` run 50182069074 was read and logged yesterday.
+
+**A racy test, found and fixed before anything was pushed**
+
+- The first full run today had 1 failure:
+  `test_in_flight_fault_changes_the_request_that_arrives_while_another_is_served[True]` in `tests/test_mock_batch.py` read `in_flight == 0` right after an
+  answer. The mock counts a request out just after its last byte is sent, so this can read 1. Same
+  race as on Dec 8, in another test.
+- To find every test with this race, the mock's count was made 50 ms late for one run (not
+  committed). 4 failed: both cases of that test,
+  `test_in_flight_count_ignores_refused_requests_and_scripted_500s`, and
+  `test_neighbour_fault_changes_a_request_served_next_to_one_with_another_length`. These three tests
+  now wait for the count to reach 0. With the late count the suite then passed (688 passed, 8
+  skipped), and without it as well. Only tests changed. Commit b31ecba.
+
+**Today's request: smoke, refused at the token check**
+
+- The local budget check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222
+  dollars. Pushed `runs/requests/2026-12-18-smoke.json` (kind `smoke`, limit 30 minutes) in a2d1b47.
+- Run 50410620626, workflow `gpu-run`, on a2d1b47: concluded failure, as expected for a refusal. The
+  driver refused at the token check at 23:30:15 UTC: "MODAL_TOKEN_ID does not start with ak-" and
+  "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 671ca08 with `results/runs/2026-12-18-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on a2d1b47: concluded success (runs 50410620657 and 50410620635).
+
+**Slice 21 done in part (notes and one test file)**
+
+- Not done: reading the candidate pages. Eight pages were asked for and all were refused, because
+  the fetch needs an approval. Not worked around. No candidate was dropped or re-ranked on
+  thread news. The Dec 4 status stands, with its age written next to it.
+- Done: the commands for vLLM 40896 (cold and warm, three arms) and 58899 (two processes) through
+  this repository's correctness suite, on vLLM 0.35.0. 27433 needs upstream's own pytest suite and
+  stays with Armaan. The older script commands now install 0.35.0.
+- Read in released source on PyPI (vllm 0.20.2, 0.30.0 and 0.35.0, torch 2.14.0), nothing run. The six
+  findings, with files and what is inference, are in `UPSTREAM.md`, "Status on Dec 18, 2026".
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 18)**
+
+- Slice 21 marked done in part. Slice 22 gives each server process empty cache directories. The 40896
+  request is planned with slice 27 (estimate 0.39 dollars). Slice 29 names the model code difference.
+  No slice added or removed; end date still Jan 3, 2027.
+
+**Tests**
+
+- New `tests/test_upstream_commands.py`, 5 tests, written first and seen failing (5 failed, because
+  `UPSTREAM.md` had no marked blocks). They take the command blocks out of `UPSTREAM.md` and run
+  them with bash against the mock: the blocks name the current release and their model; the cold and
+  warm block sends 28 requests and nothing before them; the restart block exits 1 and names the
+  position when output changes between processes.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 693 passed, 8 skipped.
+- `uv run --python 3.13 pytest -q`: 693 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 40 files already
+  formatted.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 22: Modal entry point for correctness (code part). Its request waits for a smoke request that
+  succeeds, so the day's request is a new smoke request if the secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it next.

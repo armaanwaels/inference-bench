@@ -7,6 +7,126 @@ chooses the issue, writes the patch and submits it himself.
 **Dec 17, 2026 rule:** from that date, if this file has no issue with a reproduction, the top of
 `LOG.md` says so.
 
+## Status on Dec 18, 2026 (slice 21, Scout 4)
+
+**The issue pages could not be read again.** Eight pages were asked for (vLLM 40896, 58899, 27433,
+71487, 67275, pull requests 60074 and 64066, SGLang 48474). Every fetch needed an approval that
+nobody was there to give, so no page was read. This was not worked around with another tool. The
+thread status of every candidate is still the one seen on **Dec 4, 2026**, now 14 days old. Open
+the page before acting on a candidate.
+
+**What was checked instead**, in released source on PyPI (read, not run). The newest releases are
+the same as yesterday: vllm 0.35.0 and sglang 1.0.0.
+
+1. **vLLM 0.35.0 does not run this repository's model with the same code as the pin.** In
+   `vllm/model_executor/models/registry.py`, `Qwen2ForCausalLM` (the class of Qwen2.5) maps to
+   vLLM's own `qwen2` model in 0.20.2 and to the generic Transformers backend
+   (`TransformersForCausalLM`) in 0.35.0. So a difference between the pin and 0.35.0 can come from
+   the model code and not only from the engine. Any comparison of the two must say so.
+2. **The suite's cold check cannot show 40896.** vLLM 0.35.0 reuses full cache blocks only
+   (`get_computed_blocks` in `vllm/v1/core/kv_cache_manager.py`), and the default block is 64 tokens
+   (`DEFAULT_BLOCK_SIZE` in `vllm/config/cache.py`; it was 16 in 0.20.2). The cold request of
+   `--fresh-server` is the first prompt of the set, `short-01`, which is 24 bytes long and cannot
+   fill a block of 64. Its repeat never reads the cache. The commands below send the whole prompt
+   set twice to one server instead, so the medium prompts run cold and then warm. (The second
+   prompt of `cold_warm.py` in the 40896 entry has the same limit. Its first prompt is long enough.)
+3. **58899 may already be gone in batch invariant mode on 0.35.0.** vLLM 0.35.0 sets
+   `torch._inductor.config.batch_invariant = True` (`batch_invariant.py`, line 1518). vLLM 0.30.0,
+   the version in the issue, has no such line. In torch 2.14.0, which 0.35.0 requires, that option
+   makes `filter_reduction_configs_for_determinism` keep one config per reduction kernel, so
+   there is nothing left to pick by timing. Inference from reading the code, not verified by a run.
+   Whether this came from pull request 60074 is not known.
+4. **One choice by timing seems to remain on 0.35.0** (inference, not verified). vLLM sets
+   `benchmark_combo_kernel = not deterministic` (`vllm/config/compilation.py`, line 1176) and reads
+   Inductor's `deterministic` there, not `batch_invariant`. With that switch on, torch times the
+   kernels to decide whether to join them (`speedup_by_combo_kernel` in
+   `torch/_inductor/scheduler.py`). Whether joining changes any output bit was not checked. It is a
+   question to test, not a finding to report.
+5. **A restart on the same machine is not a fresh start.** vLLM sets `TRITON_CACHE_AUTOTUNING=1` by
+   default (`vllm/env_override.py`, also in 0.30.0), which saves autotuning results on disk. A
+   second process could read the first one's pick, and then both would agree for the wrong reason.
+   The restart commands below give each process empty cache directories.
+6. **This repository's model does not have the kernel of 58899.** The issue is about Qwen3's norm on
+   q and k. vLLM's `qwen3.py` describes Qwen2 attention as "QKV bias and opt-in q/k-norm", off unless
+   the model config asks for it. So the 58899 commands use `Qwen/Qwen3-0.6B`, and the correctness
+   cells on Qwen2.5 can neither confirm nor clear that issue. (The Qwen2 code of the Transformers
+   library itself was not read.)
+
+**The two best candidates are unchanged** (on the Dec 4 thread status): vLLM 40896 first, vLLM
+27433 (model coverage) second. 58899 drops further, because of points 3 and 6. SGLang still has
+no candidate. Nothing was moved to "Dropped", because no page could be read.
+
+### Commands through this repository's correctness suite
+
+Run from the repository root with a server on port 8000. They need one L4.
+`tests/test_upstream_commands.py` runs both client blocks against the mock server, which shows that
+the commands work. None has been run against vLLM.
+
+**40896, cold and warm.** Three arms, each with a freshly started server:
+
+```
+pip install vllm==0.35.0
+# cache-on
+vllm serve Qwen/Qwen2.5-7B-Instruct --dtype bfloat16 --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85 --enable-prefix-caching
+# cache-off
+vllm serve Qwen/Qwen2.5-7B-Instruct --dtype bfloat16 --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85 --no-enable-prefix-caching
+# batch-invariant
+VLLM_BATCH_INVARIANT=1 vllm serve Qwen/Qwen2.5-7B-Instruct --dtype bfloat16 --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85 --enable-prefix-caching
+```
+
+Client block, once per arm, with nothing else sent to the server before it. First
+`export ARM=cache-on MODE=default`, then `ARM=cache-off MODE=default`, then
+`ARM=batch-invariant MODE=deterministic`:
+
+<!-- suite: 40896 -->
+```
+for RUN in first second; do
+  python bench/correctness_client.py reference --url http://127.0.0.1:8000 \
+    --model Qwen/Qwen2.5-7B-Instruct --max-tokens 64 --profile greedy --seed 0 \
+    --engine vllm --engine-version 0.35.0 --mode "$MODE" \
+    --out "results/correctness/40896-$ARM-$RUN.json"
+  curl -s http://127.0.0.1:8000/metrics | grep "^vllm:prefix_cache_hits_total"
+done
+python bench/correctness_compare.py "results/correctness/40896-$ARM-first.json" \
+  --second-reference "results/correctness/40896-$ARM-second.json" \
+  --out "results/correctness/40896-$ARM.json"
+```
+
+How to read it. The line named "restart" compares the two passes; here that means cold against
+warm. The hit counter must rise during the second pass in the two arms with the cache on, or the
+arm shows nothing. Each long prompt starts with the same text as a medium one, so in the first
+pass only the medium prompts are fully cold. The issue predicts mismatches, or equal tokens with a
+logprob gap above 0, in `cache-on`, and a gap of 0 in the other two arms. The verdict looks at
+tokens only, so a "pass" with a gap above 0 still shows the issue. Estimate with the rates in
+`bench/matrix.py`, not a measurement: 19 GPU minutes and 0.39 dollars for the three arms.
+
+**58899, two processes.** Start the server with the command below, run the client block with
+`RUN=first`, stop the server, start it again with the same command, and run the block with
+`RUN=second`. Use `MODE=deterministic` as written, or `MODE=default` without `VLLM_BATCH_INVARIANT=1`:
+
+```
+VLLM_CACHE_ROOT=$(mktemp -d) TRITON_CACHE_DIR=$(mktemp -d) VLLM_BATCH_INVARIANT=1 vllm serve Qwen/Qwen3-0.6B --dtype bfloat16 --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85 --no-enable-prefix-caching
+```
+
+<!-- suite: 58899 -->
+```
+python bench/correctness_client.py reference --fresh-server --url http://127.0.0.1:8000 \
+  --model Qwen/Qwen3-0.6B --max-tokens 64 --profile greedy --seed 0 \
+  --engine vllm --engine-version 0.35.0 --mode "$MODE" \
+  --out "results/correctness/58899-$MODE-$RUN.json"
+if [ "$RUN" = second ]; then
+  python bench/correctness_compare.py "results/correctness/58899-$MODE-first.json" \
+    --second-reference "results/correctness/58899-$MODE-second.json" \
+    --out "results/correctness/58899-$MODE.json"
+fi
+```
+
+Two processes may pick the same config by chance, so a pass here does not clear the issue. The
+script `restart_pick.py` in the 58899 entry forces the pick and is the stronger test.
+
+**27433, model coverage.** The maintainers ask for a run of their own pytest suite, so it has no
+command here and stays with Armaan, with the steps in its entry.
+
 ## Status on Dec 11, 2026 (slice 15, Scout 3, partly done)
 
 **What could not be done today.** The issue and pull request pages could not be read. Each page
@@ -203,7 +323,7 @@ Checked on Nov 27, 2026 against the release files on PyPI, not against memory.
 | Pinned in this repository | 0.20.2 | 0.5.2 |
 | Pin released on PyPI | May 10, 2026 | Sep 11, 2025 |
 | Newest release on PyPI on Nov 27, 2026 | 0.34.0 (Nov 16, 2026) | 0.5.23 (Oct 30, 2026) |
-| Newest release on PyPI on Dec 11 and Dec 17, 2026 | 0.35.0 (Dec 8, 2026) | 1.0.0 (Dec 1, 2026) |
+| Newest release on PyPI on Dec 11, 17 and 18, 2026 | 0.35.0 (Dec 8, 2026) | 1.0.0 (Dec 1, 2026) |
 | Deterministic mode | `VLLM_BATCH_INVARIANT=1` | `--enable-deterministic-inference` |
 | Does the pin have it | Yes | **No** |
 
@@ -338,8 +458,8 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   three names with the same defaults, plus `VLLM_TEST_SEED` (12345), `VLLM_NEEDLE_TRIALS` (5),
   `VLLM_MIN_PROMPT` and `VLLM_MAX_PROMPT` (1024 and 2048 in the needle test).
 - Reproduction run by: nobody yet. The GPU workflow cannot run these steps as written, because it
-  runs this repository's Modal entry points and not upstream's pytest suite. Slice 21 decides
-  whether to add an entry point for it or to leave the run to Armaan.
+  runs this repository's Modal entry points and not upstream's pytest suite. Decided in
+  slice 21: the run is left to Armaan and no entry point is added.
 - What a fix or contribution would need: a pull request titled with `[Doc]` or `[Docs]` that adds
   the model to the tested models list in `docs/features/batch_invariance.md`, with the GPU, the
   dtype, the test command and the exact pytest summary line in the description, a
@@ -447,7 +567,7 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   script run):
 
   ```
-  pip install vllm==0.34.0
+  pip install vllm==0.35.0
   vllm serve Qwen/Qwen3-0.6B --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85
   python cold_warm.py http://127.0.0.1:8000 Qwen/Qwen3-0.6B 5 > cold_warm-default.txt
 
@@ -458,7 +578,7 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   python cold_warm.py http://127.0.0.1:8000 Qwen/Qwen3-0.6B 5 > cold_warm-batch-invariant.txt
   ```
 
-  0.34.0 is the newest vLLM release seen on PyPI on Nov 27, 2026; use a newer one if there is
+  0.35.0 is the newest vLLM release seen on PyPI on Dec 18, 2026; use a newer one if there is
   one, and record it. Expected files: the three `cold_warm-*.txt`. What the issue predicts, if it
   shows on an L4: in `cold_warm-default.txt` run 1 of prompt 0 differs from runs 2 to 5 (other
   tokens, or the same tokens with a logprob gap above 0), and runs 2 to 5 show cache hits; in the
@@ -466,8 +586,9 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   reporting: it says the mechanism did not cross a visible boundary on this card and prompt. For
   `Qwen/Qwen2.5-7B-Instruct`, this repository's model, the same commands work with that model
   name.
-- Reproduction run by: nobody yet. Slice 21 decides whether the GPU workflow runs it through this
-  repository's correctness suite, or it stays a command list for Armaan.
+- Reproduction run by: nobody yet. Decided in slice 21: it runs through this repository's
+  correctness suite with the commands in "Status on Dec 18, 2026", as its own small request
+  (PLAN.md slice 27).
 - What a fix or contribution would need: the maintainer comment says default mode does not
   promise this. Two contributions a first-time contributor could defend:
   1. A test, not a fix: `tests/v1/determinism/test_batch_invariance.py` on `main` (read Dec 4,
@@ -550,7 +671,7 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   Then, each line a fresh process:
 
   ```
-  pip install vllm==0.34.0
+  pip install vllm==0.35.0
   VLLM_BATCH_INVARIANT=1 python restart_pick.py first pick-bi-first.json
   VLLM_BATCH_INVARIANT=1 python restart_pick.py last pick-bi-last.json
   python restart_pick.py first pick-default-first.json
@@ -566,8 +687,9 @@ run without guessing. Whether the steps were actually run, and by whom, is recor
   that the chosen vLLM release installs; if `benchmark_all_configs` does not exist there, the run
   stops with an `AttributeError` and that is the first thing to record.
 - Reproduction run by: nobody yet. This one cannot run through this repository's HTTP correctness
-  suite as is, because it patches the engine process. Slice 21 decides between an entry point for
-  it and a command list for Armaan.
+  suite as is, because it patches the engine process. Decided in slice 21: it
+  stays a command list for Armaan. "Status on Dec 18, 2026" has a weaker check through the suite,
+  and why the issue may already be fixed in 0.35.0.
 - What a fix or contribution would need: no new patch, since 60074 exists. A comment with the L4
   results before and after the pull request, written by Armaan. A second route to the same
   symptom (a race while loading compile caches) was reported on Oct 27, 2026 in the thread and

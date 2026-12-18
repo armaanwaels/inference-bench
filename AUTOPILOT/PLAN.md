@@ -128,6 +128,7 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | correctness, vLLM 0.35.0 | 22 | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
 | correctness, vLLM 0.20.2 | day after | The same on the pin (both versions in one request would pass the 60 minute cap) | 36 GPU minutes, 0.75 dollars |
 | correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on 1.0.0 | 48 GPU minutes, 1.00 dollars |
+| vLLM 40896, cold and warm | 27 | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
 | candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
 
 One pass per request keeps every request well under the 60 minute cap. If a correctness request
@@ -398,7 +399,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   profile (slice 19: `greedy` and `seeded`), and the estimate counts both. Test: pure functions only (commands,
   environment, package list per version, cell list, estimate). If this is too much for one
   review, the version part is split off as its own slice (rule 9).
-- [ ] **21. Scout 4.** First, the thread follow-up left by slice 15: read every candidate page
+- [x] **21. Scout 4.** Done Dec 18, 2026, in part: the issue pages could not be fetched again, so the
+  thread status is still the one of Dec 4 (see the Dec 18 edit). First, the thread follow-up left by slice 15: read every candidate page
   again (status, assignee, what a maintainer asked for, whether 60074 merged, whether 48474 was
   closed), drop stale ones, and confirm or change the two best. If the pages still cannot be
   fetched, say so in LOG.md and work from the Dec 4 status. Then rewrite the reproduction steps
@@ -414,7 +416,10 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   day (slice 20). The entry point sets `matrix.mode_env` for the server process, passes the mode to
   `_server_command`, runs with prefix caching off and records the mode, flags and environment
   variables. The smoke check also covers the images of the two current releases, and no
-  correctness request is pushed before that smoke check has succeeded.
+  correctness request is pushed before that smoke check has succeeded. Each of the two processes
+  gets its own empty `VLLM_CACHE_ROOT` and `TRITON_CACHE_DIR`, because vLLM saves autotuning results
+  on disk and the second process could read the first one's (slice 21). The model files stay
+  cached.
 - [ ] **23. Correctness section of the report. Request: correctness, SGLang.** `report.py` adds a
   correctness section from the files in `results/correctness/`: mismatches per engine, mode and
   condition. With no files the output is unchanged. Test: fixtures. The real section is generated
@@ -435,7 +440,10 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   same rule as `internal/stats`. Test: a shared table of inputs and expected percentiles copied
   from the Go tests, and interval properties on fixtures.
 - [ ] **27. Scout 5.** Read recent merged pull requests in the area of the best candidate, to
-  learn what tests and benchmarks maintainers asked for. Note this for Armaan's patch.
+  learn what tests and benchmarks maintainers asked for. Note this for Armaan's patch. If the pages
+  still cannot be fetched, use the day for the entry point of the 40896 request: the cold and warm
+  commands in `UPSTREAM.md` ("Status on Dec 18, 2026"), three arms, pushed once the vLLM correctness
+  requests were sound.
 - [ ] **28. Report with intervals.** `report.py` adds a table with intervals when a run set
   exists, and error bars on the chart. The single-run table stays and is labelled one run per
   cell. With no run set the output is unchanged. Test: fixtures; the existing report tests still
@@ -448,7 +456,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   slice 20 is used for a full performance pass: engine versions can be set for a candidate run
   and are recorded in every result. Results go to `results/candidate/<name>/rNN/`. Test: version
   plumbing as pure functions. The request is one
-  pass on a newer engine release. Requests c02 and c03 follow with slices 30 and 31 if c01 was
+  pass on a newer engine release. If that is vLLM 0.35.0, the report says that it serves this model
+  through the Transformers backend and the pin does not (slice 21). Requests c02 and c03 follow with slices 30 and 31 if c01 was
   sound.
 - [ ] **30. Gate policy file.** `gate.toml`: threshold per metric (throughput drop, TTFT and
   latency rise), confidence level, minimum repeats, and which engine modes must match exactly.
@@ -694,3 +703,18 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   reachable from the cloud run) and whether `fa3` runs on an L4; slice 22's smoke check answers the
   first at no GPU cost. The Dec 17 smoke request was refused at the token check, for the eleventh
   day. No slice was added or removed, and the end date did not move.
+- **Dec 18, 2026 (slice 21).** Scout 4 was done in part. The issue pages could not be fetched, as on
+  Dec 11, so the thread follow-up is still open and the status in `UPSTREAM.md` is from Dec 4. The
+  reproduction commands for vLLM 40896 and 58899 are now written for this repository's
+  correctness suite on vLLM 0.35.0, and `tests/test_upstream_commands.py` runs them against the
+  mock. Reading the released source changed four things. (1) Slice 22 gives each server process
+  empty cache directories. (2) The `--fresh-server` cold request uses a prompt too short to fill a
+  64 token cache block, so it cannot show 40896; the 40896 commands send the whole set twice to
+  one server. That is the cell with the cache on that slice 20 left open: it is its own request,
+  sent with slice 27, and not part of the 14 correctness cells, which keep the cache off. (3) vLLM
+  0.35.0 serves Qwen2.5 through the Transformers backend while the pin uses vLLM's own model, so
+  every comparison of the two (slices 22, 29, 36) has to say so. (4) 58899 stays a command list for
+  Armaan, and may already be fixed in 0.35.0. The day also fixed a race in three tests that read
+  the mock's in-flight count too early, the same race as on Dec 8. The Dec 18 smoke request was
+  refused at the token check, for the twelfth day. No slice was added or removed, and the end date
+  did not move.
