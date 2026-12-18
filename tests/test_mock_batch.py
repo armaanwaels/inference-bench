@@ -290,6 +290,8 @@ def test_in_flight_fault_changes_the_request_that_arrives_while_another_is_serve
     script = {"ttft_ms": 400, "batch_fault": {"from_position": 2, "in_flight_above": 1}}
     with scripted(script) as running:
         reference = texts(ok(running, prompt=PROMPTS[1]))[0]
+        # As above: the count drops a moment after the answer, so wait for it between steps.
+        wait_for(lambda: running.in_flight == 0)
         held = {}
 
         def first():
@@ -300,8 +302,9 @@ def test_in_flight_fault_changes_the_request_that_arrives_while_another_is_serve
         wait_for(lambda: running.in_flight == 1)
         status, second = send(running, {"prompt": PROMPTS[1], "stream": stream})
         thread.join(timeout=10)
+        wait_for(lambda: running.in_flight == 0)
         alone_again = texts(ok(running, prompt=PROMPTS[0]))[0]
-        assert running.in_flight == 0
+        wait_for(lambda: running.in_flight == 0)
     assert status == 200
     got = second.text if stream else texts(second)[0]
     assert first_difference(got, reference) == 2
@@ -313,7 +316,7 @@ def test_in_flight_count_ignores_refused_requests_and_scripted_500s():
     with scripted({"faults": [{"kind": "http_500", "requests": [1]}]}) as running:
         assert send(running, {"prompt": "x"})[0] == 500
         assert send(running, {"prompt": []})[0] == 400
-        assert running.in_flight == 0
+        wait_for(lambda: running.in_flight == 0)
 
 
 def test_script_file_with_batch_fault_loads(tmp_path):

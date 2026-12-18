@@ -87,6 +87,8 @@ def test_neighbour_fault_changes_a_request_served_next_to_one_with_another_lengt
     script = mock_server.parse_script({"neighbour_fault": {"from_position": 3}, "per_token_ms": 20})
     with mock_server.MockServer(script=script) as server:
         assert ask(server) == clean()
+        # The mock counts a request out a moment after its answer, so wait before the next one.
+        idle(server)()
         long_answer = {}
         thread = threading.Thread(target=lambda: long_answer.setdefault("tokens", ask(server, max_tokens=30)))
         thread.start()
