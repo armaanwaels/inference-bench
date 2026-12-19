@@ -62,7 +62,7 @@ CORRECTNESS_MAX_TOKENS = 64
 CORRECTNESS_PROMPTS = 14
 # One entry per condition pass: outputs running at once, outputs sent, background streams.
 CORRECTNESS_CONDITIONS = ((4, 16, 0), (16, 16, 0), (8, 14, 0), (32, 32, 0), (8, 14, 0), (8, 14, 4))
-# Two reference passes, each on its own fresh engine process. The conditions run on the second.
+# Two reference passes, each on its own fresh engine process. The conditions run on the first.
 CORRECTNESS_ENGINE_STARTS = 2
 # An assumption, not a measurement: nobody has timed deterministic mode on an L4 for this project.
 DETERMINISTIC_SLOWDOWN = 3.0
