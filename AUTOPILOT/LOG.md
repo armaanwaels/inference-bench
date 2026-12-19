@@ -4,6 +4,17 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 19, 2026. STILL NEEDED (thirteenth day): the Modal secrets are still not Modal tokens.** The
+  Dec 19 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 18
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. The wait now costs time: 13 GPU or smoke requests are planned after the
+  first smoke check that succeeds, one a day, and slice 36 (Jan 3) reads their results. They all fit
+  only if the Dec 20 smoke request succeeds. Each day after that moves the last slices by a day, or
+  drops a request. The window closes on Jan 25, 2027, so the last day that fits everything is about
+  Jan 10.
+  The exact commands for the fix are entry 1 in `RUN_THESE.md`.
+
 - **Dec 18, 2026. STILL NEEDED (twelfth day): the Modal secrets are still not Modal tokens.** The
   Dec 18 smoke request was refused at 23:30 UTC for the same two reasons as on Dec 8 to Dec 17
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1882,6 +1893,77 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Slice 22: Modal entry point for correctness (code part). Its request waits for a smoke request that
   succeeds, so the day's request is a new smoke request if the secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it next.
+
+## Dec 19, 2026: slice 22a (correctness runner; slice 22 split in two; new smoke request)
+
+**Actions result of the last push**
+
+- Run 50411706434, workflow `test`, on `autopilot` at 05e6a00 (Dec 18 log): concluded success.
+- Run 50411706576, workflow `loadgen-mock`, on `autopilot` at 05e6a00: concluded success.
+- The Dec 18 `gpu-run` run 50410620626 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The suite passed on 05e6a00 plus the request file (694 passed, 8 skipped, Python 3.11), and the
+  local budget check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-19-smoke.json` (kind `smoke`, limit 30 minutes) in commit d0137b6.
+- Run 50553094052, workflow `gpu-run`, on d0137b6: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:32 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed e6f5294 with `results/runs/2026-12-19-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on d0137b6: concluded success (runs 50553094060 and 50553094050).
+
+**Slice 22a done (code)**
+
+- Slice 22 was too big for one review, so it was split under rule 9. Today is the runner. The Modal
+  app, the request kind and the smoke check of the two current images are slice 22b.
+- New `bench/correctness_run.py`. `run_mode` takes the cells of one engine version and mode, starts
+  the engine twice, sends the reference passes of both profiles in each process and the six
+  conditions in the first, and writes `results/correctness/<cell>/` with `comparison.json` last.
+  `engine_starts` starts the engine as a child process with empty cache directories, waits until it
+  answers, and stops its whole process group.
+- It refuses, before any engine starts: cells that cannot share a server, an installed engine version
+  other than the one of the cells, and a result directory that exists. It also refuses to start when
+  the port already answers, because the second reference pass could then reach the first process.
+- `bench/matrix.py`: one comment changed, the conditions run on the first process. No number changed.
+- Read in modal 1.5.5 (`runner.py`): `modal run` creates every function of an app before it starts.
+  So slice 22b gets its own app file, and a wrong image tag there cannot stop the repeats.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 19)**
+
+- Slice 22 split into 22a (done) and 22b. One slice added; the end date moves from Jan 3 to
+  Jan 4, 2027. Slice 23 gains a check of SGLang's warm-up request.
+
+**Tests**
+
+- New `tests/test_correctness_run.py`, 25 tests, written first and seen failing (the file stopped at
+  collection: no module `correctness_run`). They cover: the files of each cell; which request is
+  cold; what each process is sent; a batch fault and a restart fault are told apart; the cases that
+  stop a run and the ones that do not; the refusals above; the cache directories and mode variables;
+  and, with the mock as a real child process, start, stop, a server that exits, one that never gets
+  ready, and a worker that outlives its parent.
+- Two lines were broken on purpose (the stop of the process group, the removal of an inherited mode
+  variable). One test failed each time, the one written for it. Both were put back.
+- The new file was run 6 times in a row: 25 passed each time.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 719 passed, 8 skipped.
+- `uv run --python 3.13 pytest -q`: 719 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 42 files already formatted.
+- Not tested: the runner against a real engine. That needs a GPU and the Modal secrets.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 22b: Modal entry point for correctness. The day's request is a new smoke request if the
+  secrets are still wrong, or r01 if one has succeeded.
 
 **Armaan must do**
 

@@ -7,9 +7,9 @@ Smaller edits made by later slices are listed in "Edits after the Nov 26 revisio
 end.
 
 One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
-(13a and 13b), and slice 18 on Dec 14 (18a and 18b), so from slice 18b on, slice N lands on
-Nov 26 plus N + 1 days, and slice 37 lands on Jan 3, 2027, inside the allowed window (not before
-Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
+(13a and 13b), slice 18 on Dec 14 (18a and 18b), and slice 22 on Dec 19 (22a and 22b), so from
+slice 22b on, slice N lands on Nov 26 plus N + 2 days, and slice 37 lands on Jan 4, 2027, inside
+the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -125,7 +125,7 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | smoke | 12 | Does the workflow build, reach Modal, commit files and write the ledger | no GPU, about a cent of CPU |
 | repeats r01 | 13b | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
 | repeats r02, r03, r04, r05 | 14, 16, 17, 18b | More passes for the intervals, one pass per request | 0.55 dollars each |
-| correctness, vLLM 0.35.0 | 22 | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
+| correctness, vLLM 0.35.0 | 22b | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
 | correctness, vLLM 0.20.2 | day after | The same on the pin (both versions in one request would pass the 60 minute cap) | 36 GPU minutes, 0.75 dollars |
 | correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on 1.0.0 | 48 GPU minutes, 1.00 dollars |
 | vLLM 40896, cold and warm | 27 | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
@@ -407,21 +407,35 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   of the best candidates as commands of this
   repository's correctness suite, so the workflow can run them, on the releases chosen in
   slice 20. Check the Dec 17 rule early.
-- [ ] **22. Modal entry point for correctness. Request: correctness, vLLM.** An entry point that
-  starts an engine in each mode (twice per mode, one fresh process for each of the two reference
-  passes, both with `--fresh-server`, slice 18a), runs the correctness client next to it and writes
-  `results/correctness/<engine>-<mode>.json`. Nothing launches without `--confirm`. The run
-  driver learns the request kind. Test: argument building and file naming. The request covers
-  vLLM 0.35.0 in default and batch-invariant mode; the pin 0.20.2 is a second request on a later
-  day (slice 20). The entry point sets `matrix.mode_env` for the server process, passes the mode to
-  `_server_command`, runs with prefix caching off and records the mode, flags and environment
-  variables. The smoke check also covers the images of the two current releases, and no
-  correctness request is pushed before that smoke check has succeeded. Each of the two processes
-  gets its own empty `VLLM_CACHE_ROOT` and `TRITON_CACHE_DIR`, because vLLM saves autotuning results
-  on disk and the second process could read the first one's (slice 21). The model files stay
-  cached.
-- [ ] **23. Correctness section of the report. Request: correctness, SGLang.** `report.py` adds a
-  correctness section from the files in `results/correctness/`: mismatches per engine, mode and
+- [x] **22a. Correctness runner.** Done Dec 19, 2026 (split from slice 22 under rule 9; the day's
+  request was a smoke request, refused at the token check, see the Dec 19 edit).
+  `bench/correctness_run.py` runs every pass of one engine mode next to its server: two fresh
+  processes, the reference passes of both profiles in each, the conditions in the first. It writes
+  `results/correctness/<cell>/` with one file per pass, `server.json`, and `comparison.json` last.
+  Each process gets its own empty `VLLM_CACHE_ROOT` and `TRITON_CACHE_DIR`, because vLLM saves
+  autotuning results on disk and the second process could read the first one's (slice 21). Test:
+  against the mock, in process for the passes and as a real child process for start and stop.
+- [ ] **22b. Modal entry point for correctness. Request: correctness, vLLM.** An entry point that
+  calls `correctness_run.run_mode` in the container of an engine version and pulls back only cells
+  that have a `comparison.json`. Nothing launches without `--confirm`. The budget check and the run
+  driver learn the request kind. Prefix caching is off. The model files stay cached.
+  - Its own file and Modal app, `bench/modal_correctness.py`, with one app per engine. `modal run`
+    creates every function of an app before it starts (read in modal 1.5.5, `runner.py`), so it
+    builds every image of the app. In `modal_app.py`, a base image tag that does not exist would
+    also stop the smoke check and the repeats.
+  - `_server_command` and `_environment` move out of `modal_app.py` to a module both apps use.
+  - In the image the files keep the layout `bench/...`, because a result file records the prompt
+    set path relative to the parent of `bench/`. A test copies only the listed files to an empty
+    directory and imports them there.
+  - A smoke check of the images of the two current releases, as its own request. No correctness
+    request is pushed before that check has succeeded.
+  - Test: argument building, file naming and the file list. The request covers vLLM 0.35.0 in
+    default and batch-invariant mode; the pin 0.20.2 is a second request on a later day (slice 20).
+- [ ] **23. Correctness section of the report. Request: correctness, SGLang.** Before the request,
+  read in the SGLang 1.0.0 source whether the server sends itself a warm-up request after
+  `/v1/models` answers. If it does, that request could run next to the first reference requests, and
+  the runner has to wait for it. `report.py` adds a correctness section from the
+  `comparison.json` files in `results/correctness/`: mismatches per engine, mode and
   condition. With no files the output is unchanged. Test: fixtures. The real section is generated
   from the vLLM files if they have arrived, and again when the SGLang files arrive.
 
@@ -718,3 +732,18 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   the mock's in-flight count too early, the same race as on Dec 8. The Dec 18 smoke request was
   refused at the token check, for the twelfth day. No slice was added or removed, and the end date
   did not move.
+- **Dec 19, 2026 (slice 22a).** Slice 22 held the runner, the Modal app, the request kind and the
+  smoke check of two new images, more than a 15 minute review, so under rule 9 it was split: 22a (the
+  runner) was done today and 22b (the rest) is next. One slice was added, and the end date moved from
+  Jan 3 to Jan 4, 2027. Choices made in 22a: (1) The conditions run in the first process and not in
+  the second, so a second start that fails costs only the restart check. The estimate does not
+  change. (2) In each process the reference passes of both profiles come first, so both processes
+  have the same history when their reference passes are compared. (3) Only the first request of a
+  process is cold, so the `seeded` cells have no cold record ("not_recorded", which is not a
+  failure). The plan said `--fresh-server` for both passes of every cell; that holds for `greedy`.
+  (4) One directory per cell, not one file per mode, because a cell has a profile and the single
+  passes are kept. Slices 23 and 32 read `comparison.json`. (5) A mismatch or a failed request is a
+  result and does not stop the run; an engine that exits, or a reference pass with no answer at all,
+  stops it. Slice 22b gained the notes above on the separate app and the file layout, and slice 23 a
+  check of SGLang's warm-up request. The Dec 19 smoke request was refused at the token check, for the
+  thirteenth day.
