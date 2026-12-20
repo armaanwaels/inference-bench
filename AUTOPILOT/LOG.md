@@ -4,6 +4,16 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 20, 2026. STILL NEEDED (fourteenth day): the Modal secrets are still not Modal tokens.** The
+  Dec 20 smoke request was refused at 23:22 UTC for the same two reasons as on Dec 8 to Dec 19
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. Slice 22 was split again today, so the plan now ends Jan 5, 2027.
+  If the Dec 21 smoke request succeeds, the 13 planned requests can run one a day from Dec 22 to
+  Jan 3, and slice 36 (now Jan 4) reads them. Each later day moves the end by a day or drops a
+  request. The window closes on Jan 25, 2027.
+  The exact commands for the fix are entry 1 in `RUN_THESE.md`.
+
 - **Dec 19, 2026. STILL NEEDED (thirteenth day): the Modal secrets are still not Modal tokens.** The
   Dec 19 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 18
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -1964,6 +1974,82 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Slice 22b: Modal entry point for correctness. The day's request is a new smoke request if the
   secrets are still wrong, or r01 if one has succeeded.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it next.
+
+## Dec 20, 2026: slice 22b (correctness app on Modal; slice 22b split in two; new smoke request)
+
+**Actions result of the last push**
+
+- Run 50553782269, workflow `test`, on `autopilot` at c0e99fc (Dec 19 log): concluded success.
+- Run 50553782290, workflow `loadgen-mock`, on `autopilot` at c0e99fc: concluded success.
+- The Dec 19 `gpu-run` run 50553094052 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The suite passed on c0e99fc plus the request file (720 passed, 8 skipped, Python 3.11), and the
+  local budget check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-20-smoke.json` (kind `smoke`, limit 30 minutes) in commit 7aeedbe.
+- Run 50694095985, workflow `gpu-run`, on 7aeedbe: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:22:04 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 61e144a with `results/runs/2026-12-20-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 7aeedbe: concluded success (runs 50694096139 and 50694096020).
+
+**Slice 22b done (code)**
+
+- Slice 22b was still too big for one review, so it was split under rule 9. Today is the shared
+  server module and the Modal app. The request kinds and the smoke check of the current images are
+  slice 22c.
+- New `bench/engine_server.py`: the server command and the environment record, moved out of
+  `modal_app.py` with no change to the commands. `modal_app.py` now lists the bench modules it
+  imports (`LOCAL_MODULES`) and copies each into all three of its images.
+- New `bench/modal_correctness.py`: one Modal app per engine version (four), each with one GPU
+  function that calls `correctness_run.run_mode` for each mode asked for, and one entry point, for
+  example `modal run bench/modal_correctness.py::vllm_0_35_0 --confirm`. Without `--confirm` it
+  prints the estimate and launches nothing. A cell already in `results/correctness/` is refused
+  before anything starts. Only cells with `comparison.json` are pulled back; an incomplete cell or a
+  mode whose engine failed makes the entry point exit 1. The image keeps the files under
+  `/root/inference-bench/bench/`, so the prompt set path in each result stays
+  `bench/prompts/correctness_v1.jsonl`.
+- Not checked against Modal: whether a recursive volume listing gives paths from the volume root or
+  from the listed directory. The pull accepts both. Nothing was run on Modal.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 20)**
+
+- Slice 22b split into 22b (done) and 22c. One slice added; the end date moves from Jan 4 to
+  Jan 5, 2027. One app per engine version instead of per engine. The planned requests table gains
+  the smoke check of the current images (with slice 22c).
+
+**Tests**
+
+- New `tests/test_modal_correctness.py`, 38 tests, written first and seen failing (the file stopped
+  at collection: no module `engine_server`). They cover: the server helpers left `modal_app.py`; the
+  server module imports neither Modal nor the correctness code; the server command of each
+  correctness mode; every bench module that either app imports is in its image; the listed files,
+  copied alone to an empty directory, import there and keep the prompt set path; one app per engine
+  version with one function and one entry point; cells grouped by mode and the refusals; the staging
+  directory; which files are pulled; and the local side of a run with fakes in place of Modal.
+- `tests/test_correctness_cells.py`: two existing tests now call `engine_server.server_command`.
+- Two lines were broken on purpose (a file left out of the correctness image list, `engine_server.py`
+  left out of `modal_app.LOCAL_MODULES`). The tests written for each failed. Both were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 758 passed, 8 skipped.
+- `uv run --python 3.13 pytest -q`: 758 passed, 8 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 45 files already formatted.
+- Not tested: the app on Modal. That needs the Modal secrets.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 22c: request kinds for correctness and the smoke check of the current images. The day's
+  request is a new smoke request if the secrets are still wrong.
 
 **Armaan must do**
 

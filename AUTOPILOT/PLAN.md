@@ -7,9 +7,9 @@ Smaller edits made by later slices are listed in "Edits after the Nov 26 revisio
 end.
 
 One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
-(13a and 13b), slice 18 on Dec 14 (18a and 18b), and slice 22 on Dec 19 (22a and 22b), so from
-slice 22b on, slice N lands on Nov 26 plus N + 2 days, and slice 37 lands on Jan 4, 2027, inside
-the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
+(13a and 13b), slice 18 on Dec 14 (18a and 18b), slice 22 on Dec 19 (22a and 22b), and slice 22b
+on Dec 20 (22b and 22c), so from slice 23 on, slice N lands on Nov 26 plus N + 3 days, and slice 37
+lands on Jan 5, 2027, inside the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -125,7 +125,8 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | smoke | 12 | Does the workflow build, reach Modal, commit files and write the ledger | no GPU, about a cent of CPU |
 | repeats r01 | 13b | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
 | repeats r02, r03, r04, r05 | 14, 16, 17, 18b | More passes for the intervals, one pass per request | 0.55 dollars each |
-| correctness, vLLM 0.35.0 | 22b | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
+| smoke, current images | 22c | Do the vLLM 0.35.0 and SGLang 1.0.0 images build and import on CPU | no GPU, about a cent of CPU |
+| correctness, vLLM 0.35.0 | 22c | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
 | correctness, vLLM 0.20.2 | day after | The same on the pin (both versions in one request would pass the 60 minute cap) | 36 GPU minutes, 0.75 dollars |
 | correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on 1.0.0 | 48 GPU minutes, 1.00 dollars |
 | vLLM 40896, cold and warm | 27 | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
@@ -415,22 +416,25 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   Each process gets its own empty `VLLM_CACHE_ROOT` and `TRITON_CACHE_DIR`, because vLLM saves
   autotuning results on disk and the second process could read the first one's (slice 21). Test:
   against the mock, in process for the passes and as a real child process for start and stop.
-- [ ] **22b. Modal entry point for correctness. Request: correctness, vLLM.** An entry point that
-  calls `correctness_run.run_mode` in the container of an engine version and pulls back only cells
-  that have a `comparison.json`. Nothing launches without `--confirm`. The budget check and the run
-  driver learn the request kind. Prefix caching is off. The model files stay cached.
-  - Its own file and Modal app, `bench/modal_correctness.py`, with one app per engine. `modal run`
-    creates every function of an app before it starts (read in modal 1.5.5, `runner.py`), so it
-    builds every image of the app. In `modal_app.py`, a base image tag that does not exist would
-    also stop the smoke check and the repeats.
-  - `_server_command` and `_environment` move out of `modal_app.py` to a module both apps use.
-  - In the image the files keep the layout `bench/...`, because a result file records the prompt
-    set path relative to the parent of `bench/`. A test copies only the listed files to an empty
-    directory and imports them there.
-  - A smoke check of the images of the two current releases, as its own request. No correctness
-    request is pushed before that check has succeeded.
-  - Test: argument building, file naming and the file list. The request covers vLLM 0.35.0 in
-    default and batch-invariant mode; the pin 0.20.2 is a second request on a later day (slice 20).
+- [x] **22b. Modal app for correctness.** Code done Dec 20, 2026 (split from slice 22b under rule 9;
+  the day's request was a smoke request, refused at the token check, see the Dec 20 edit).
+  `bench/engine_server.py` holds the server command and the environment record, moved out of
+  `modal_app.py` with no change to the commands, and `modal_app.py` copies it into each of its
+  images. `bench/modal_correctness.py` has one Modal app per engine version (four), each with one
+  GPU function that calls `correctness_run.run_mode` for every mode asked for, and one entry point
+  (`modal run bench/modal_correctness.py::vllm_0_35_0 --confirm`). Nothing launches without
+  `--confirm`. Only cells with a `comparison.json` are pulled into `results/correctness/<cell>/`, and
+  a cell already there is refused before anything starts. Prefix caching is off. The weights are
+  read from the same volume as `modal_app.py`. Test: argument building, file naming, the file list
+  copied alone to an empty directory and imported there, and which files are pulled.
+- [ ] **22c. Request kinds for correctness. Request: smoke of the current images, then correctness,
+  vLLM.** The budget check and the run driver learn a `correctness` request (engine, version,
+  modes) that runs `bench/modal_correctness.py::<entry point> --confirm`, with its estimate from
+  `matrix.correctness_estimate`. A CPU smoke check of the images of the two current releases (vLLM
+  0.35.0, SGLang 1.0.0), as its own request kind, because `modal_app.py`'s smoke check only builds
+  the pins. No correctness request is pushed before that check has succeeded. The correctness
+  request covers vLLM 0.35.0 in default and batch-invariant mode; the pin 0.20.2 is a second
+  request on a later day (slice 20). Test: argument lists per kind, the estimate, and the refusals.
 - [ ] **23. Correctness section of the report. Request: correctness, SGLang.** Before the request,
   read in the SGLang 1.0.0 source whether the server sends itself a warm-up request after
   `/v1/models` answers. If it does, that request could run next to the first reference requests, and
@@ -747,3 +751,18 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   stops it. Slice 22b gained the notes above on the separate app and the file layout, and slice 23 a
   check of SGLang's warm-up request. The Dec 19 smoke request was refused at the token check, for the
   thirteenth day.
+- **Dec 20, 2026 (slice 22b).** Slice 22b still held the Modal app, the request kinds in the budget
+  check and the run driver, and the smoke check of the current images, more than a 15 minute review,
+  so under rule 9 it was split: 22b (the shared server module and the Modal app) was done today and
+  22c (the request kinds and the smoke check) is next. One slice was added, and the end date moved
+  from Jan 4 to Jan 5, 2027. Choices made in 22b: (1) One app per engine version, not per engine as
+  the plan said, so a vLLM 0.35.0 run does not build the 0.20.2 image either. Modal needs its
+  functions at module level, so the four apps are written out, and a test checks there is one per
+  entry of `matrix.ENGINE_IMAGES`. (2) The weights are downloaded inside the GPU container when the
+  volume does not have them, which costs GPU time once; `modal_app.py`'s CPU download function
+  belongs to another app and cannot be called from this one without a deployment. (3) A mode whose
+  engine fails is recorded and the next mode still runs; the entry point then exits 1. (4) The pull
+  accepts listing paths from the volume root or from the run directory, because the form a recursive
+  listing returns was not checked against a real volume. (5) `modal_app.py`'s images gain one file
+  layer, `engine_server.py`; the next smoke request that gets past the token check builds them.
+  The Dec 20 smoke request was refused at the token check, for the fourteenth day.
