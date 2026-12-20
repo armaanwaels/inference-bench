@@ -15,6 +15,7 @@ from modal.volume import FileEntryType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from engine_server import PORT, environment, server_command  # noqa: E402
 from matrix import (  # noqa: E402
     DTYPE,
     ENGINE_PINS,
@@ -28,21 +29,26 @@ from matrix import (  # noqa: E402
     Cell,
     engine_image,
     estimate,
-    mode_flags,
     repeat_name,
     select,
 )
 
-MAX_MODEL_LEN = 4096
-GPU_MEMORY_FRACTION = 0.90
-PORT = 8000
 LOADGEN = "build/loadgen-linux-amd64"
 # Repeated passes are staged on the volume under a run id, then pulled to results/repeats/rNN/.
 # Never under results/ on the volume, so a repeats run cannot mix with the one-run-per-cell files.
 REMOTE_REPEATS = "repeats-staging"
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# The bench/ modules this file imports at module level. Each image needs them next to it in /root.
+LOCAL_MODULES = ("matrix.py", "engine_server.py")
 
 vol = modal.Volume.from_name("inference-bench", create_if_missing=True)
+
+
+def _with_local_modules(image: modal.Image) -> modal.Image:
+    # modal_app.py lands in /root on its own; the modules it imports have to be asked for.
+    for name in LOCAL_MODULES:
+        image = image.add_local_file(f"bench/{name}", f"/root/{name}", copy=True)
+    return image
 
 
 def _engine_image(engine: str, version: str) -> modal.Image:
@@ -52,22 +58,19 @@ def _engine_image(engine: str, version: str) -> modal.Image:
         image = modal.Image.from_registry(spec.cuda_base, add_python="3.11").apt_install("curl", "libnuma1")
     else:
         image = modal.Image.debian_slim(python_version="3.11").apt_install("curl")
-    return (
+    return _with_local_modules(
         image.pip_install(*spec.packages)
         .env({"HF_HOME": "/vol/hf", "TOKENIZERS_PARALLELISM": "false"})
         .add_local_file(LOADGEN, "/usr/local/bin/loadgen", copy=True)
-        # modal_app.py lands in /root on its own; matrix.py has to be asked for.
-        .add_local_file("bench/matrix.py", "/root/matrix.py", copy=True)
     )
 
 
 vllm_image = _engine_image("vllm", ENGINE_PINS["vllm"])
 sglang_image = _engine_image("sglang", ENGINE_PINS["sglang"])
-cpu_image = (
+cpu_image = _with_local_modules(
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("huggingface_hub[hf_transfer]==0.36.0")
     .env({"HF_HOME": "/vol/hf"})
-    .add_local_file("bench/matrix.py", "/root/matrix.py", copy=True)
 )
 
 app = modal.App("inference-bench")
@@ -98,7 +101,7 @@ def _image_check(engine: str) -> dict:
         if loadgen:
             proc = subprocess.run([loadgen, "-help"], capture_output=True, text=True)
             checks["loadgen_runs"] = "-concurrency" in (proc.stdout + proc.stderr)
-        cmd = _server_command(engine, prefix_caching=False)
+        cmd = server_command(engine, prefix_caching=False)
         checks["server_command"] = cmd[-1].startswith("--")
         # Importing for real is the point: a missing .so only shows up on import.
         done = subprocess.run([sys.executable, "-c", f"import {engine}"], capture_output=True, text=True)
@@ -109,76 +112,6 @@ def _image_check(engine: str) -> dict:
             checks["engine_import_error"] = error[:200]
     checks["ok"] = all(v for k, v in checks.items() if isinstance(v, bool))
     return checks
-
-
-def _environment(engine: str) -> dict:
-    """Everything needed to say what produced the numbers."""
-    from importlib.metadata import version
-
-    def sh(*cmd: str) -> str:
-        out = subprocess.run(cmd, capture_output=True, text=True)
-        return out.stdout.strip() if out.returncode == 0 else ""
-
-    gpu = sh("nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader").split(", ")
-    revision = ""
-    snapshots = Path("/vol/hf/hub") / f"models--{MODEL.replace('/', '--')}" / "snapshots"
-    if snapshots.exists():
-        revision = next((d.name for d in snapshots.iterdir() if d.is_dir()), "")
-    installed = version(engine)
-    return {
-        "engine": engine,
-        "engine_version": installed,
-        "torch_version": version("torch"),
-        "gpu_name": gpu[0] if gpu else "",
-        "driver_version": gpu[1] if len(gpu) > 1 else "",
-        "gpu_memory_total": gpu[2] if len(gpu) > 2 else "",
-        "cuda_base_image": engine_image(engine, installed).cuda_base or "debian_slim (prebuilt kernels)",
-        "model": MODEL,
-        "model_revision": revision,
-        "dtype": DTYPE,
-        "max_model_len": MAX_MODEL_LEN,
-        "gpu_memory_fraction": GPU_MEMORY_FRACTION,
-    }
-
-
-def _server_command(engine: str, prefix_caching: bool, mode: str = "default") -> list[str]:
-    """Start command. A mode may also need environment variables: matrix.mode_env."""
-    extra = mode_flags(engine, mode)
-    if engine == "vllm":
-        cmd = [
-            sys.executable,
-            "-m",
-            "vllm.entrypoints.openai.api_server",
-            "--model",
-            MODEL,
-            "--dtype",
-            DTYPE,
-            "--port",
-            str(PORT),
-            "--max-model-len",
-            str(MAX_MODEL_LEN),
-            "--gpu-memory-utilization",
-            str(GPU_MEMORY_FRACTION),
-        ]
-        return cmd + ([] if prefix_caching else ["--no-enable-prefix-caching"]) + extra
-    if engine == "sglang":
-        cmd = [
-            sys.executable,
-            "-m",
-            "sglang.launch_server",
-            "--model-path",
-            MODEL,
-            "--dtype",
-            DTYPE,
-            "--port",
-            str(PORT),
-            "--context-length",
-            str(MAX_MODEL_LEN),
-            "--mem-fraction-static",
-            str(GPU_MEMORY_FRACTION),
-        ]
-        return cmd + ([] if prefix_caching else ["--disable-radix-cache"]) + extra
-    raise ValueError(engine)
 
 
 def _wait_for_server(proc: subprocess.Popen, started: float, limit_s: int = 900) -> float:
@@ -246,8 +179,8 @@ def _run_cells(
     """Start the engine once, run the cells, write their files to /vol/<out_subdir>."""
     out_dir = Path("/vol") / out_subdir
     out_dir.mkdir(parents=True, exist_ok=True)
-    env = _environment(engine)
-    flags = _server_command(engine, prefix_caching)
+    env = environment(engine)
+    flags = server_command(engine, prefix_caching)
     started = time.time()
     proc = subprocess.Popen(flags)
     summaries = []

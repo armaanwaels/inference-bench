@@ -1,0 +1,90 @@
+"""How an engine server is started, and what is recorded about the container it runs in.
+
+Shared by the performance app (bench/modal_app.py) and the correctness app
+(bench/modal_correctness.py), so both start the same server with the same settings. Moved here
+from modal_app.py in plan slice 22b with no change to the commands.
+
+Standard library and bench/matrix.py only, because it is copied into the Modal images.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from matrix import DTYPE, MODEL, engine_image, mode_flags
+
+MAX_MODEL_LEN = 4096
+GPU_MEMORY_FRACTION = 0.90
+PORT = 8000
+
+
+def server_command(engine: str, prefix_caching: bool, mode: str = "default") -> list[str]:
+    """Start command. A mode may also need environment variables: matrix.mode_env."""
+    extra = mode_flags(engine, mode)
+    if engine == "vllm":
+        cmd = [
+            sys.executable,
+            "-m",
+            "vllm.entrypoints.openai.api_server",
+            "--model",
+            MODEL,
+            "--dtype",
+            DTYPE,
+            "--port",
+            str(PORT),
+            "--max-model-len",
+            str(MAX_MODEL_LEN),
+            "--gpu-memory-utilization",
+            str(GPU_MEMORY_FRACTION),
+        ]
+        return cmd + ([] if prefix_caching else ["--no-enable-prefix-caching"]) + extra
+    if engine == "sglang":
+        cmd = [
+            sys.executable,
+            "-m",
+            "sglang.launch_server",
+            "--model-path",
+            MODEL,
+            "--dtype",
+            DTYPE,
+            "--port",
+            str(PORT),
+            "--context-length",
+            str(MAX_MODEL_LEN),
+            "--mem-fraction-static",
+            str(GPU_MEMORY_FRACTION),
+        ]
+        return cmd + ([] if prefix_caching else ["--disable-radix-cache"]) + extra
+    raise ValueError(engine)
+
+
+def environment(engine: str) -> dict:
+    """Everything needed to say what produced the numbers."""
+    from importlib.metadata import version
+
+    def sh(*cmd: str) -> str:
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        return out.stdout.strip() if out.returncode == 0 else ""
+
+    gpu = sh("nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader").split(", ")
+    revision = ""
+    snapshots = Path("/vol/hf/hub") / f"models--{MODEL.replace('/', '--')}" / "snapshots"
+    if snapshots.exists():
+        revision = next((d.name for d in snapshots.iterdir() if d.is_dir()), "")
+    installed = version(engine)
+    return {
+        "engine": engine,
+        "engine_version": installed,
+        "torch_version": version("torch"),
+        "gpu_name": gpu[0] if gpu else "",
+        "driver_version": gpu[1] if len(gpu) > 1 else "",
+        "gpu_memory_total": gpu[2] if len(gpu) > 2 else "",
+        "cuda_base_image": engine_image(engine, installed).cuda_base or "debian_slim (prebuilt kernels)",
+        "model": MODEL,
+        "model_revision": revision,
+        "dtype": DTYPE,
+        "max_model_len": MAX_MODEL_LEN,
+        "gpu_memory_fraction": GPU_MEMORY_FRACTION,
+    }

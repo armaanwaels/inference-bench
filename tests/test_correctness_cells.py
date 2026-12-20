@@ -15,8 +15,8 @@ sys.path.insert(0, str(ROOT / "bench"))
 
 import correctness  # noqa: E402
 import correctness_client  # noqa: E402
+import engine_server  # noqa: E402
 import matrix  # noqa: E402
-import modal_app  # noqa: E402
 
 VLLM_PIN, VLLM_NOW = "0.20.2", "0.35.0"
 SGLANG_PIN, SGLANG_NOW = "0.5.2", "1.0.0"
@@ -89,19 +89,19 @@ def test_unknown_engines_and_modes_are_refused(engine, mode):
 
 def test_the_server_command_of_the_performance_cells_did_not_change():
     for engine, off in (("vllm", "--no-enable-prefix-caching"), ("sglang", "--disable-radix-cache")):
-        on = modal_app._server_command(engine, prefix_caching=True)
-        assert modal_app._server_command(engine, prefix_caching=True, mode="default") == on
-        assert modal_app._server_command(engine, prefix_caching=False) == [*on, off]
+        on = engine_server.server_command(engine, prefix_caching=True)
+        assert engine_server.server_command(engine, prefix_caching=True, mode="default") == on
+        assert engine_server.server_command(engine, prefix_caching=False) == [*on, off]
         assert "--enable-deterministic-inference" not in on
 
 
 def test_the_server_command_adds_the_mode_flags():
-    plain = modal_app._server_command("sglang", prefix_caching=False)
-    command = modal_app._server_command("sglang", prefix_caching=False, mode="deterministic")
+    plain = engine_server.server_command("sglang", prefix_caching=False)
+    command = engine_server.server_command("sglang", prefix_caching=False, mode="deterministic")
     assert command == plain + matrix.mode_flags("sglang", "deterministic")
-    assert modal_app._server_command("vllm", False, "deterministic") == modal_app._server_command("vllm", False)
+    assert engine_server.server_command("vllm", False, "deterministic") == engine_server.server_command("vllm", False)
     with pytest.raises(ValueError):
-        modal_app._server_command("vllm", False, "exact")
+        engine_server.server_command("vllm", False, "exact")
 
 
 # Cells
