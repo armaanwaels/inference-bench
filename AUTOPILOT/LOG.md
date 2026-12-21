@@ -4,6 +4,15 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 21, 2026. STILL NEEDED (fifteenth day): the Modal secrets are still not Modal tokens.** The
+  Dec 21 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 20
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. Slice 22c was split today, so the plan now ends Jan 6, 2027, and the
+  SGLang correctness request became two, so 14 requests are planned after the first smoke check that
+  succeeds. Upstream rule (Dec 17): `UPSTREAM.md` still has reproduction steps but no reproduction
+  that was run. The exact commands for the fix are entry 1 in `RUN_THESE.md`.
+
 - **Dec 20, 2026. STILL NEEDED (fourteenth day): the Modal secrets are still not Modal tokens.** The
   Dec 20 smoke request was refused at 23:22 UTC for the same two reasons as on Dec 8 to Dec 19
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -2050,6 +2059,83 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 
 - Slice 22c: request kinds for correctness and the smoke check of the current images. The day's
   request is a new smoke request if the secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it next.
+
+## Dec 21, 2026: slice 22c (correctness request kind; slice 22c split in two; new smoke request)
+
+**Actions result of the last push**
+
+- Run 50694870207, workflow `test`, on `autopilot` at 72dfe75 (Dec 20 log): concluded success.
+- Run 50694870216, workflow `loadgen-mock`, on `autopilot` at 72dfe75: concluded success.
+- The Dec 20 `gpu-run` run 50694095985 was read and logged yesterday.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The suite passed on 72dfe75 plus the request file (767 passed, Python 3.11), and the local budget
+  check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-21-smoke.json` (kind `smoke`, limit 30 minutes) in commit 09519f8 at
+  23:20 UTC. Its commit message has a typo in the session link; the commit is pushed and is not
+  rewritten.
+- Run 50924043074, workflow `gpu-run`, on 09519f8: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:35 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 590f8dd with `results/runs/2026-12-21-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 09519f8: concluded success (runs 50924043067 and 50924043104).
+
+**Slice 22c done (code)**
+
+- Slice 22c was too big for one review, so it was split under rule 9. Today is the `correctness`
+  request kind. The smoke check of the current images, and the rule that a correctness request waits
+  for it, are slice 22d.
+- `bench/gpu_request.py`: a `correctness` request names `engine`, `version` and `modes` (all
+  required, no `selection` or `repeats`). Its cells are the correctness cells of that engine version
+  in the modes given, in that order, and its estimate is `matrix.correctness_estimate` of them at the
+  ledger's container rate. Refused: an unknown engine, a version with no image, an empty or repeated
+  mode list, an unknown mode, and a mode with no cells (SGLang 0.5.2 deterministic).
+- `bench/gpu_run.py`: the command is
+  `modal run bench/modal_correctness.py::<engine>_<version> --confirm --modes <modes>`. A request
+  whose cell already has a directory in `results/correctness/` is bad input (exit 2), before launch
+  and with no ledger row.
+- No correctness request was pushed. None may be pushed before a smoke check of its image succeeds.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 21)**
+
+- Slice 22c split into 22c (done) and 22d. One slice added; the end date moves from Jan 5 to
+  Jan 6, 2027. One request is one engine version, so the SGLang correctness request becomes two
+  (1.0.0, then the pin 0.5.2), one more request day.
+
+**Tests**
+
+- New `tests/test_correctness_request.py`, 35 tests, written first and seen failing (30 failed, 5
+  passed: the 5 checked refusals or limits that already held). They cover: the kind and its GPU; the
+  cells per engine version and mode order; 16 refusals each naming its field; the estimate and a
+  limit below it; every engine version fits one request under the 60 minute cap; the command; the
+  entry point the driver names exists in `modal_correctness.py` under the same name; no detach; the
+  driver with a fake runner (time limit, L4 ledger row, record); and the refusal of a cell already in
+  the results, while a cell of another version does not stop the request.
+- `tests/test_gpu_request.py`: the row that used `correctness` as an unknown kind now uses
+  `candidate`.
+- Two lines were broken on purpose (the refusal of an existing cell turned off, the mode order
+  sorted). One test failed each time, the one written for it. Both were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 802 passed.
+- `uv run --python 3.13 pytest -q`: 802 passed.
+- The Dec 20 runs reported 8 skipped; today's runs reported none. Not looked into today.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 46 files already formatted.
+- Not tested: a correctness request on Modal. That needs the Modal secrets.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 22d: smoke check of the current images as a request kind, and the rule that a correctness
+  request waits for it. The day's request is a new smoke request if the secrets are still wrong.
 
 **Armaan must do**
 
