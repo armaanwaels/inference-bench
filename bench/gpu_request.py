@@ -5,7 +5,7 @@ name is the request name in the ledger (`results/SPEND.md`), and its date is the
 in UTC. The file holds one JSON object:
 
     {
-      "kind": "smoke" or "repeats",
+      "kind": "smoke", "repeats" or "correctness",
       "question": "what this run answers, one line",
       "limit_minutes": 45,
       "selection": {"engines": ["vllm", "sglang"], "cache": ["on", "off"], "concurrency": [1, 8, 32]},
@@ -17,13 +17,24 @@ in UTC. The file holds one JSON object:
 - "repeats" runs the selected cells of the matrix on one L4, "repeats" passes in a row (1 to 10).
   "selection" is required. Each of its keys is optional and defaults to everything, like the
   arguments of the `main` entry point of `modal_app.py`.
-- Other kinds (correctness, candidate) are added by later slices. Until then they are refused.
+- "correctness" runs the correctness passes of one engine version on one L4 (an entry point of
+  `bench/modal_correctness.py`, one app per engine version). It takes "engine", "version" and
+  "modes" (a list, run in the order given) and no "selection" or "repeats":
+
+      {"kind": "correctness", "question": "...", "limit_minutes": 45,
+       "engine": "vllm", "version": "0.35.0", "modes": ["default", "deterministic"]}
+
+  The engine version must have an image in `matrix.ENGINE_IMAGES`, and each mode must have
+  correctness cells for it (SGLang 0.5.2 has no deterministic mode).
+- Other kinds (the smoke check of the current images, candidate) are added by later slices. Until
+  then they are refused.
 - Unknown keys and repeated keys are refused, so a typo never falls back to a default.
 
 The estimate:
 
 - "repeats": `matrix.estimate` of the selected cells for the number of passes (each pass starts
   its engines again), priced at the whole container rate the ledger uses (`spend.usd_per_second`).
+- "correctness": `matrix.correctness_estimate` of its cells, at the same container rate.
 - "smoke": `matrix.py` has no time model for it, so the estimate is the time limit itself.
 - The worst case is the full time limit charged the way the ledger charges a run whose outcome
   is unknown.
@@ -64,15 +75,17 @@ BUDGET_USD = Decimal(100)
 MAX_LIMIT_MINUTES = matrix.MAX_RUN_MINUTES
 MAX_REPEATS = 10
 
-KINDS = ("smoke", "repeats")
-GPU_BY_KIND = {"smoke": "none", "repeats": "L4"}
+KINDS = ("smoke", "repeats", "correctness")
+GPU_BY_KIND = {"smoke": "none", "repeats": "L4", "correctness": "L4"}
 KEYS_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection", "repeats"},
+    "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
 }
 REQUIRED_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection"},
+    "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
 }
 SELECTION_VALUES = {
     "engines": ("vllm", "sglang"),
@@ -95,7 +108,8 @@ class Request:
     question: str
     limit_minutes: int
     gpu: str
-    cells: tuple[matrix.Cell, ...]
+    # matrix.Cell for "repeats", matrix.CorrectnessCell for "correctness", empty for "smoke".
+    cells: tuple
     repeats: int
 
 
@@ -158,6 +172,31 @@ def _selection(value) -> tuple[matrix.Cell, ...]:
     return cells
 
 
+def _correctness_cells(engine, version, modes) -> tuple[matrix.CorrectnessCell, ...]:
+    engines = sorted({e for e, _ in matrix.ENGINE_IMAGES})
+    if not isinstance(engine, str) or engine not in engines:
+        raise RequestError(f"engine must be one of {', '.join(engines)}, got {engine!r}")
+    versions = sorted(v for e, v in matrix.ENGINE_IMAGES if e == engine)
+    if not isinstance(version, str) or version not in versions:
+        raise RequestError(f"version of {engine} must be one of {', '.join(versions)}, got {version!r}")
+    if not isinstance(modes, list) or not modes:
+        raise RequestError(f"modes must be a list with at least one item, got {modes!r}")
+    for mode in modes:
+        # bool is not a str, but say so plainly rather than relying on that.
+        if not isinstance(mode, str) or mode not in matrix.MODES:
+            raise RequestError(f"each mode must be one of {', '.join(matrix.MODES)}, got {mode!r}")
+    if len(set(modes)) != len(modes):
+        raise RequestError(f"a mode is listed twice in modes {modes!r}")
+    every = matrix.correctness_cells()
+    cells = []
+    for mode in modes:
+        found = [c for c in every if (c.engine, c.version, c.mode) == (engine, version, mode)]
+        if not found:
+            raise RequestError(f"{engine} {version} has no correctness cells in {mode} mode")
+        cells += found
+    return tuple(cells)
+
+
 def parse(path: Path) -> Request:
     """Read and check one request file. Anything wrong is a RequestError naming the field."""
     path = Path(path)
@@ -191,11 +230,13 @@ def parse(path: Path) -> Request:
         raise RequestError("question must be one line of text")
     limit = _positive_int(body["limit_minutes"], "limit_minutes")
 
-    cells: tuple[matrix.Cell, ...] = ()
+    cells: tuple = ()
     repeats = 1
     if kind == "repeats":
         cells = _selection(body["selection"])
         repeats = _positive_int(body.get("repeats", 1), "repeats", MAX_REPEATS)
+    elif kind == "correctness":
+        cells = _correctness_cells(body["engine"], body["version"], body["modes"])
 
     return Request(path.stem, date, kind, question.strip(), limit, GPU_BY_KIND[kind], cells, repeats)
 
@@ -203,6 +244,8 @@ def parse(path: Path) -> Request:
 def _estimate_seconds(req: Request) -> Decimal:
     if req.kind == "smoke":
         return Decimal(req.limit_minutes * 60)
+    if req.kind == "correctness":
+        return Decimal(str(matrix.correctness_estimate(list(req.cells))["total_seconds"]))
     return Decimal(str(matrix.estimate(list(req.cells), repeats=req.repeats)["total_seconds"]))
 
 

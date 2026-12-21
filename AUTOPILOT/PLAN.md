@@ -8,8 +8,8 @@ end.
 
 One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
 (13a and 13b), slice 18 on Dec 14 (18a and 18b), slice 22 on Dec 19 (22a and 22b), and slice 22b
-on Dec 20 (22b and 22c), so from slice 23 on, slice N lands on Nov 26 plus N + 3 days, and slice 37
-lands on Jan 5, 2027, inside the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
+on Dec 20 (22b and 22c), and slice 22c on Dec 21 (22c and 22d), so from slice 23 on, slice N lands
+on Nov 26 plus N + 4 days, and slice 37 lands on Jan 6, 2027, inside the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -125,10 +125,11 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | smoke | 12 | Does the workflow build, reach Modal, commit files and write the ledger | no GPU, about a cent of CPU |
 | repeats r01 | 13b | Does a repeated pass work end to end, and how far does a second pass move | 0.55 dollars |
 | repeats r02, r03, r04, r05 | 14, 16, 17, 18b | More passes for the intervals, one pass per request | 0.55 dollars each |
-| smoke, current images | 22c | Do the vLLM 0.35.0 and SGLang 1.0.0 images build and import on CPU | no GPU, about a cent of CPU |
-| correctness, vLLM 0.35.0 | 22c | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
+| smoke, current images | 22d | Do the vLLM 0.35.0 and SGLang 1.0.0 images build and import on CPU | no GPU, about a cent of CPU |
+| correctness, vLLM 0.35.0 | day after the smoke of the current images succeeds | Does output change with batch size, in default and batch-invariant mode, on the current release | 36 GPU minutes, 0.75 dollars |
 | correctness, vLLM 0.20.2 | day after | The same on the pin (both versions in one request would pass the 60 minute cap) | 36 GPU minutes, 0.75 dollars |
-| correctness, SGLang | 23 | The same for SGLang: default mode on the pin, default and deterministic mode on 1.0.0 | 48 GPU minutes, 1.00 dollars |
+| correctness, SGLang 1.0.0 | 23 or later | The same for SGLang in default and deterministic mode on the current release | 36 GPU minutes, 0.75 dollars |
+| correctness, SGLang 0.5.2 | day after | Default mode on the pin (one request is one engine version, see the Dec 21 edit) | 12 GPU minutes, 0.25 dollars |
 | vLLM 40896, cold and warm | 27 | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
 | candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
 
@@ -427,14 +428,21 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   a cell already there is refused before anything starts. Prefix caching is off. The weights are
   read from the same volume as `modal_app.py`. Test: argument building, file naming, the file list
   copied alone to an empty directory and imported there, and which files are pulled.
-- [ ] **22c. Request kinds for correctness. Request: smoke of the current images, then correctness,
-  vLLM.** The budget check and the run driver learn a `correctness` request (engine, version,
-  modes) that runs `bench/modal_correctness.py::<entry point> --confirm`, with its estimate from
-  `matrix.correctness_estimate`. A CPU smoke check of the images of the two current releases (vLLM
+- [x] **22c. Correctness request kind.** Code done Dec 21, 2026 (split from slice 22c under rule 9;
+  the day's request was a smoke request, see the Dec 21 edit). The budget check and the run driver
+  learn a `correctness` request (engine, version, modes, one engine version per request) that runs
+  `bench/modal_correctness.py::<entry point> --confirm --modes <modes>`, with its estimate from
+  `matrix.correctness_estimate`. A cell already in `results/correctness/` is bad input before launch.
+  Test: the request format and its refusals, the estimate, the command, and the driver with a fake
+  runner.
+- [ ] **22d. Smoke check of the current images. Request: smoke of the current images, then
+  correctness, vLLM 0.35.0.** A CPU smoke check of the images of the two current releases (vLLM
   0.35.0, SGLang 1.0.0), as its own request kind, because `modal_app.py`'s smoke check only builds
-  the pins. No correctness request is pushed before that check has succeeded. The correctness
-  request covers vLLM 0.35.0 in default and batch-invariant mode; the pin 0.20.2 is a second
-  request on a later day (slice 20). Test: argument lists per kind, the estimate, and the refusals.
+  the pins. The budget check refuses a correctness request for an engine version until a smoke
+  check of its image has succeeded (a run record in `results/runs/` with outcome `success`). The
+  first correctness request covers vLLM 0.35.0 in default and batch-invariant mode; the pin 0.20.2
+  is a second request on a later day (slice 20). Test: the command, the refusal, the smoke function
+  list against `matrix.CURRENT_RELEASES`.
 - [ ] **23. Correctness section of the report. Request: correctness, SGLang.** Before the request,
   read in the SGLang 1.0.0 source whether the server sends itself a warm-up request after
   `/v1/models` answers. If it does, that request could run next to the first reference requests, and
@@ -766,3 +774,18 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   listing returns was not checked against a real volume. (5) `modal_app.py`'s images gain one file
   layer, `engine_server.py`; the next smoke request that gets past the token check builds them.
   The Dec 20 smoke request was refused at the token check, for the fourteenth day.
+- **Dec 21, 2026 (slice 22c).** Slice 22c held two request kinds, the CPU smoke functions of the
+  current images and the rule that a correctness request waits for that smoke check, more than a 15
+  minute review, so under rule 9 it was split: 22c (the `correctness` request kind) was done today
+  and 22d (the smoke check of the current images and the wait rule) is next. One slice was added, and
+  the end date moved from Jan 5 to Jan 6, 2027. Choices made in 22c: (1) One request is one engine
+  version, because `modal_correctness.py` has one app per version and the driver runs one command.
+  So the planned SGLang correctness request becomes two (1.0.0 first, 36 GPU minutes; then the pin
+  0.5.2, 12 GPU minutes), one more request day, and the table above says so. Every engine version
+  with all its modes is estimated under the 60 minute cap, and a test checks that. (2) `modes` is
+  required in a correctness request, so a request never falls back to a default. (3) The driver
+  names the entry point itself instead of importing `modal_correctness.py`, which imports Modal; a
+  test checks that both name the same entry point and that it exists. (4) The driver refuses a
+  request whose cell is already in `results/correctness/`, before launch and with no ledger row,
+  because the entry point would refuse it only after the app and its image were created. The Dec 21
+  smoke request was pushed at 23:20 UTC; its result is read on Dec 22.

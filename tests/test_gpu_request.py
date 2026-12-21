@@ -131,7 +131,7 @@ def test_a_repeated_key_is_refused(requests_dir):
     "body, message",
     [
         (smoke_body(kind="benchmark"), "kind"),
-        (smoke_body(kind="correctness"), "kind"),
+        (smoke_body(kind="candidate"), "kind"),
         (smoke_body(extra=1), "extra"),
         (smoke_body(selection={}), "selection"),
         (smoke_body(repeats=2), "repeats"),

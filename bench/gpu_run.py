@@ -11,7 +11,10 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
    point; `repeats` runs the `repeats` entry point with the request's selection and passes,
    numbered from one above the highest `results/repeats/rNN/` on disk, so a pass is never written
    twice. The Modal app writes repeats only under `results/repeats/`, never to the
-   one-run-per-cell files at the top of `results/`.
+   one-run-per-cell files at the top of `results/`. `correctness` runs the entry point of its
+   engine version in `bench/modal_correctness.py` with `--confirm` and the modes in the order of
+   the request. A correctness cell that already has a directory in `results/correctness/` is bad
+   input, so nothing is launched or charged for a run whose files could not be pulled.
 3. Check that MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set and have the shape Modal uses (an id
    starts with "ak-", a secret with "as-", no spaces or line breaks). Problems are named by
    variable only, never with a value. On a problem nothing is launched, no ledger row is written,
@@ -71,6 +74,8 @@ COMMANDS = {
     "smoke": ["modal", "run", "bench/modal_app.py::smoke"],
     "repeats": ["modal", "run", "bench/modal_app.py::repeats", "--confirm"],
 }
+CORRECTNESS_APP = "bench/modal_correctness.py"
+CORRECTNESS_DIR = Path("results") / "correctness"
 REPEATS_DIR = Path("results") / "repeats"
 REPEAT_DIR_NAME = re.compile(r"^r(\d{2})$")
 
@@ -140,7 +145,31 @@ def next_repeat(root: Path) -> int:
     return max(found, default=0) + 1
 
 
+def correctness_entrypoint(engine: str, version: str) -> str:
+    """The entry point of one engine version in bench/modal_correctness.py (its entrypoint_name).
+
+    Written out here because importing that file imports Modal and defines its apps.
+    """
+    return f"{engine}_{version.replace('.', '_')}"
+
+
+def existing_correctness_cells(root: Path, req: gpu_request.Request) -> list[str]:
+    """The cells of a correctness request that already have a directory in results/correctness/."""
+    return [c.name for c in req.cells if (Path(root) / CORRECTNESS_DIR / c.name).exists()]
+
+
 def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
+    if req.kind == "correctness":
+        first = req.cells[0]
+        modes = list(dict.fromkeys(c.mode for c in req.cells))
+        return [
+            "modal",
+            "run",
+            f"{CORRECTNESS_APP}::{correctness_entrypoint(first.engine, first.version)}",
+            "--confirm",
+            "--modes",
+            ",".join(modes),
+        ]
     if req.kind not in COMMANDS:
         raise DriverError(f"kind {req.kind} is not wired to the Modal app yet")
     argv = list(COMMANDS[req.kind])
@@ -256,6 +285,10 @@ def run_request(
     try:
         req = gpu_request.parse(path)
         argv = command(req, next_repeat(root) if req.kind == "repeats" else 1)
+        if req.kind == "correctness" and (there := existing_correctness_cells(root, req)):
+            raise DriverError(
+                f"{CORRECTNESS_DIR} already has these cells, refusing to run them again: {', '.join(there)}"
+            )
     except (gpu_request.RequestError, DriverError, OSError) as err:
         return Outcome(2, "invalid", str(err), None, None)
 
