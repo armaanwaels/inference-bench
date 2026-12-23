@@ -4,6 +4,18 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 23, 2026. STILL NEEDED (sixteenth refusal): the Modal secrets are still not Modal tokens.**
+  The Dec 23 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 21
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. No run happened on Dec 22, so the plan now ends Jan 7, 2027. Slice 22d
+  added one image smoke request per engine version before its correctness request, so 17 requests
+  are now planned after the first smoke check that succeeds, one a day. They no longer fit before
+  slice 36 (Jan 6) even if the Dec 24 smoke request succeeds; slice 36 will work on what has arrived,
+  or the end date moves (the window closes Jan 25, 2027). Upstream rule (Dec 17): `UPSTREAM.md` still
+  has reproduction steps but no reproduction that was run. The exact commands for the fix are entry 1
+  in `RUN_THESE.md`.
+
 - **Dec 21, 2026. STILL NEEDED (fifteenth day): the Modal secrets are still not Modal tokens.** The
   Dec 21 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 20
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -2143,3 +2155,96 @@ A reading slice. No code changed, so there was no new test to write first. Only 
 - Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
   read the issue trackers. Slice 27 needs it next.
+
+## Dec 23, 2026: slice 22d (image smoke request kind and the wait rule; new smoke request)
+
+**No run on Dec 22.** The scheduled task did not run on Dec 22, or ran and pushed nothing: there is
+no Dec 22 commit, request or log entry. One day lost; the end date moves from Jan 6 to Jan 7, 2027.
+
+**Actions result of the last push**
+
+- Run 50924773848, workflow `test`, on `autopilot` at 69267df (Dec 21 log): concluded success.
+- Run 50924773839, workflow `loadgen-mock`, on `autopilot` at 69267df: concluded success.
+- The Dec 21 `gpu-run` run 50924043074 was read and logged on Dec 21.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:19 UTC, so the request went first to land inside the UTC day. The suite
+  passed on 69267df plus the request file (803 passed, Python 3.11), and the local budget check said
+  go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-23-smoke.json` (kind `smoke`, limit 30 minutes) in commit 5990d65 at
+  23:21 UTC.
+- Run 51462479557, workflow `gpu-run`, on 5990d65: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:51 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed beb9e47 with `results/runs/2026-12-23-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 5990d65: concluded success (runs 51462479625 and 51462479565).
+
+**Slice 22d done (code)**
+
+- New request kind `image_smoke` in `bench/gpu_request.py`: `engine` and `version` (required, same
+  checks as a correctness request), no `modes`, `selection` or `repeats`, no GPU, estimate equal to
+  its time limit. `Request` has a new field `image`, the engine version of a correctness or image
+  smoke request.
+- The wait rule: the budget check refuses a correctness request whose engine version has no run
+  record in `results/runs/` with kind `image_smoke`, outcome `success` and the same engine and
+  version. A record that cannot be read is skipped. `check` takes `records_dir`, by default `runs/`
+  next to the ledger; the driver passes `results/runs/`.
+- `bench/gpu_run.py`: an image smoke request runs `modal run bench/modal_correctness.py::smoke_<engine>_<version>`.
+  Correctness and image smoke run records now carry `engine` and `version`.
+- `bench/modal_correctness.py`: each of the four apps gains a CPU function `run_smoke_<entry>` and an
+  entry point `smoke_<entry>`. One image object per engine version (`IMAGES`) is shared by the GPU
+  function and the smoke function, so the smoke check builds exactly the image a correctness run
+  uses. The smoke function has no GPU, no volume and a timeout of `SMOKE_TIMEOUT_S`. `image_check`
+  checks the installed version, the engine import, the files, the bench imports in a fresh
+  interpreter from the image's copy, the prompt set hash and a server command per mode.
+- `bench/engine_server.py`: `import_result`, the rule `modal_app.py` already used for an engine
+  import on CPU (success, or an error that only says there is no GPU). `modal_app.py` now calls it,
+  with no change in behaviour.
+- No image smoke or correctness request was pushed. The day's one request was the general smoke
+  request above, and none may follow until a smoke check succeeds.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 23)**
+
+- The lost Dec 22 run moves the end date to Jan 7, 2027.
+- One image smoke request per engine version, pins included. The planned requests table has four
+  image smoke rows in place of one, so 17 requests are planned after the first general smoke check
+  that succeeds (14 on Dec 21). If days run short, the pin rows go last and drop first.
+
+**Tests**
+
+- New `tests/test_image_smoke.py`, 49 tests, written first and seen failing (47 failed, 2 passed: the
+  2 were refusals whose expected words already appeared in the old error text). They cover: the kind
+  and its fields; 8 refusals each naming its field; every engine version can be smoke checked; the
+  estimate; the wait rule, and that only a successful image smoke of the same engine version counts
+  (7 cases), and that a damaged record never counts; the default records directory; the command and
+  that the entry point it names exists in the right app; the driver refusing a correctness request
+  before the smoke with nothing launched or charged; an image smoke then a correctness request on
+  the next day, end to end with a fake runner; a failed image smoke keeping the request waiting; the
+  shared import rule; the container check on a copy of the image files (sound image, the SGLang pin,
+  a wrong installed version, a failed import, a missing file, a changed prompt set); and the smoke
+  function options (no GPU, fixed timeout, same image as the GPU function).
+- `tests/test_correctness_request.py`: the repository fixture and the estimate test now hold a
+  successful image smoke record, because a correctness request waits for one. `tests/test_modal_correctness.py`:
+  each app now has four runnables (two functions, two entry points), not two.
+- Two lines were broken on purpose (the wait rule turned off: 11 tests failed; engine and version
+  left out of the run record: the end to end test failed). Both were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 852 passed.
+- `uv run --python 3.13 pytest -q`: 852 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 47 files already formatted.
+- Not tested: the smoke functions on Modal. That needs the Modal secrets.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 23: correctness section of the report (and, before the SGLang request, the warm-up check in
+  the SGLang 1.0.0 source). The day's request is a new smoke request if the secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it.
