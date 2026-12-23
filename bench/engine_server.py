@@ -60,6 +60,21 @@ def server_command(engine: str, prefix_caching: bool, mode: str = "default") -> 
     raise ValueError(engine)
 
 
+# Words in the last line of a failed `import <engine>` on a CPU container that mean only "no GPU here".
+GPU_ONLY_WORDS = ("CUDA", "GPU", "libcuda", "nvml", "Torch not compiled")
+
+
+def import_result(returncode: int, stderr: str) -> tuple[bool, str]:
+    """Whether `import <engine>` worked on a CPU container, and the last line of its error.
+
+    Importing for real is the point of a smoke check: a missing .so only shows up on import. An
+    error that only says there is no GPU still counts as a working image.
+    """
+    lines = (stderr or "").strip().splitlines()
+    error = lines[-1] if returncode and lines else ""
+    return returncode == 0 or any(word in error for word in GPU_ONLY_WORDS), error
+
+
 def environment(engine: str) -> dict:
     """Everything needed to say what produced the numbers."""
     from importlib.metadata import version

@@ -3,6 +3,7 @@
     modal run bench/modal_correctness.py::vllm_0_35_0                     # prints the estimate only
     modal run bench/modal_correctness.py::vllm_0_35_0 --confirm           # both modes
     modal run bench/modal_correctness.py::sglang_0_5_2 --confirm --modes default
+    modal run bench/modal_correctness.py::smoke_vllm_0_35_0               # the image on CPU, no GPU
 
 Each engine version has its own app, because `modal run` creates every function of an app before
 it starts and so builds every image of the app (read in modal 1.5.5, runner.py). One image tag that
@@ -14,6 +15,13 @@ directory has comparison.json are pulled into results/correctness/<cell>/. A cel
 there is refused before anything is launched. Exit code 1 when a mode stopped early or a cell came
 back incomplete.
 
+Each app also has a smoke entry point, smoke_<engine>_<version>. It builds the same image as the
+GPU function and checks it in a CPU container (image_check): the installed engine version is the
+one asked for, the engine imports (an error that only says there is no GPU counts as working),
+every file of IMAGE_FILES is there, the bench modules import from the image's copy, the prompt set
+matches its pinned SHA-256, and a server command builds for every mode of that version. Exit code 1
+when a check fails. A correctness request waits for this check to succeed (bench/gpu_request.py).
+
 The image keeps the files at /root/inference-bench/bench/..., because every result file records
 the prompt set path relative to the parent of bench/ (bench/correctness.py). The weights are read
 from the same volume as bench/modal_app.py; a container that finds them missing downloads them
@@ -23,6 +31,7 @@ first, which costs GPU time once.
 from __future__ import annotations
 
 import datetime
+import json
 import re
 import subprocess
 import sys
@@ -47,6 +56,7 @@ from matrix import (  # noqa: E402
     GPU,
     MODEL,
     MODES,
+    SMOKE_TIMEOUT_S,
     CorrectnessCell,
     correctness_cells,
     correctness_estimate,
@@ -144,6 +154,75 @@ def refuse_existing(local_root: Path, cells: Sequence[CorrectnessCell]) -> None:
             raise FileExistsError(f"refusing to overwrite {Path(local_root) / cell.name}")
 
 
+def modes_of(engine: str, version: str) -> list[str]:
+    """The modes that have correctness cells for one engine version, in the order of MODES."""
+    return [m for m in MODES if any((c.engine, c.version, c.mode) == (engine, version, m) for c in correctness_cells())]
+
+
+# The modules a correctness run imports inside the container, and the prompt set they read.
+BENCH_MODULES = ("correctness", "correctness_client", "correctness_compare", "correctness_run", "engine_server")
+PROMPT_SET = "correctness_v1"
+
+
+def _bench_check(root: Path, engine: str, modes: list[str]) -> tuple[dict | None, str]:
+    """Import the bench modules from root/bench in a fresh interpreter, as the container would."""
+    code = (
+        "import json, sys\n"
+        f"sys.path.insert(0, {str(Path(root) / 'bench')!r})\n"
+        f"import {', '.join(BENCH_MODULES)}\n"
+        f"record = correctness.prompt_set_record({PROMPT_SET!r})\n"
+        f"commands = {{m: engine_server.server_command({engine!r}, prefix_caching=False, mode=m) for m in {modes!r}}}\n"
+        "print(json.dumps({'prompt_set': record['path'], 'commands': commands}))\n"
+    )
+    done = subprocess.run([sys.executable, "-I", "-c", code], cwd=root, capture_output=True, text=True)
+    if done.returncode != 0:
+        lines = done.stderr.strip().splitlines()
+        return None, (lines[-1] if lines else f"exit code {done.returncode}")[:200]
+    return json.loads(done.stdout), ""
+
+
+def image_check(
+    engine: str,
+    version: str,
+    *,
+    root: Path = Path(IMAGE_ROOT),
+    installed: Callable[[str], str],
+    try_import: Callable[[str], tuple[int, str]],
+) -> dict:
+    """What a correctness container needs before a GPU is worth paying for. Runs on CPU.
+
+    installed(engine) gives the installed package version and try_import(engine) the return code
+    and stderr of `import <engine>` in a fresh interpreter; the container passes the real ones.
+    """
+    import engine_server  # here, so the GPU-free import path of this module stays the same
+
+    root = Path(root)
+    modes = modes_of(engine, version)
+    report: dict = {"engine": engine, "version": version, "modes": modes}
+    try:
+        report["installed_version"] = installed(engine)
+    except Exception as err:  # noqa: BLE001 - a missing package is a failed check, not a crash
+        report["installed_version"] = None
+        report["installed_version_error"] = f"{type(err).__name__}: {err}"[:200]
+    report["version_matches"] = report["installed_version"] == version
+    returncode, stderr = try_import(engine)
+    report["engine_import"], error = engine_server.import_result(returncode, stderr)
+    if error:
+        report["engine_import_error"] = error[:200]
+    report["missing_files"] = [name for name in IMAGE_FILES if not (root / name).is_file()]
+    report["files_present"] = not report["missing_files"]
+    result, error = _bench_check(root, engine, modes)
+    report["bench_import"] = result is not None
+    if error:
+        report["bench_import_error"] = error
+    report["prompt_set"] = result["prompt_set"] if result else None
+    commands = result["commands"] if result else {}
+    report["server_commands"] = bool(modes) and all("--port" in commands.get(m, []) for m in modes)
+    checks = ("version_matches", "engine_import", "files_present", "bench_import", "server_commands")
+    report["ok"] = all(report[k] for k in checks)
+    return report
+
+
 def _commit() -> str:
     return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 
@@ -202,6 +281,28 @@ def correctness_image(engine: str, version: str) -> modal.Image:
     return image
 
 
+def _installed(engine: str) -> str:
+    from importlib.metadata import version
+
+    return version(engine)
+
+
+def _try_import(engine: str) -> tuple[int, str]:
+    done = subprocess.run([sys.executable, "-c", f"import {engine}"], capture_output=True, text=True)
+    return done.returncode, done.stderr
+
+
+def _smoke(engine: str, version: str) -> dict:
+    return image_check(engine, version, installed=_installed, try_import=_try_import)
+
+
+def smoke_launch(engine: str, version: str, *, run: Callable[[], dict]) -> int:
+    """The local side of a smoke check: print the report, exit 1 when a check failed."""
+    report = run()
+    print(f"{engine} {version}: {'ok' if report['ok'] else 'FAILED'}  {json.dumps(report)}", flush=True)
+    return 0 if report["ok"] else 1
+
+
 def _run(engine: str, version: str, modes: str, commit: str, run_id: str) -> list[dict]:
     """Every mode asked for, one after another. An engine that fails stops its mode, not the next."""
     import correctness_run
@@ -243,15 +344,32 @@ def _app(engine: str, version: str) -> modal.App:
     return modal.App(f"inference-bench-correctness-{engine}-{version.replace('.', '-')}")
 
 
+# One image per engine version, shared by its GPU function and its smoke function.
+IMAGES = {key: correctness_image(*key) for key in sorted(ENGINE_IMAGES)}
+
+
+def gpu_function_options(engine: str, version: str) -> dict:
+    return {
+        "image": IMAGES[(engine, version)],
+        "gpu": GPU,
+        "volumes": {"/vol": vol},
+        "timeout": FUNCTION_TIMEOUT_S,
+        "cpu": CONTAINER_CORES,
+        "memory": CONTAINER_GIB * 1024,
+    }
+
+
+def smoke_function_options(engine: str, version: str) -> dict:
+    """No GPU and no volume: the smoke check reads nothing but the image."""
+    return {"image": IMAGES[(engine, version)], "timeout": SMOKE_TIMEOUT_S}
+
+
 def _gpu_function(app: modal.App, engine: str, version: str):
-    return app.function(
-        image=correctness_image(engine, version),
-        gpu=GPU,
-        volumes={"/vol": vol},
-        timeout=FUNCTION_TIMEOUT_S,
-        cpu=CONTAINER_CORES,
-        memory=CONTAINER_GIB * 1024,
-    )
+    return app.function(**gpu_function_options(engine, version))
+
+
+def _smoke_function(app: modal.App, engine: str, version: str):
+    return app.function(**smoke_function_options(engine, version))
 
 
 # One app per engine version. Modal needs functions at module level, so each is written out.
@@ -282,6 +400,26 @@ def run_sglang_1_0_0(modes: str, commit: str, run_id: str) -> list[dict]:
     return _run("sglang", "1.0.0", modes, commit, run_id)
 
 
+@_smoke_function(app_vllm_0_20_2, "vllm", "0.20.2")
+def run_smoke_vllm_0_20_2() -> dict:
+    return _smoke("vllm", "0.20.2")
+
+
+@_smoke_function(app_vllm_0_35_0, "vllm", "0.35.0")
+def run_smoke_vllm_0_35_0() -> dict:
+    return _smoke("vllm", "0.35.0")
+
+
+@_smoke_function(app_sglang_0_5_2, "sglang", "0.5.2")
+def run_smoke_sglang_0_5_2() -> dict:
+    return _smoke("sglang", "0.5.2")
+
+
+@_smoke_function(app_sglang_1_0_0, "sglang", "1.0.0")
+def run_smoke_sglang_1_0_0() -> dict:
+    return _smoke("sglang", "1.0.0")
+
+
 @app_vllm_0_20_2.local_entrypoint()
 def vllm_0_20_2(confirm: bool = False, modes: str = "default,deterministic") -> None:
     raise SystemExit(launch("vllm", "0.20.2", modes, confirm=confirm, run=run_vllm_0_20_2.remote, pull=_pull))
@@ -300,6 +438,26 @@ def sglang_0_5_2(confirm: bool = False, modes: str = "default") -> None:
 @app_sglang_1_0_0.local_entrypoint()
 def sglang_1_0_0(confirm: bool = False, modes: str = "default,deterministic") -> None:
     raise SystemExit(launch("sglang", "1.0.0", modes, confirm=confirm, run=run_sglang_1_0_0.remote, pull=_pull))
+
+
+@app_vllm_0_20_2.local_entrypoint()
+def smoke_vllm_0_20_2() -> None:
+    raise SystemExit(smoke_launch("vllm", "0.20.2", run=run_smoke_vllm_0_20_2.remote))
+
+
+@app_vllm_0_35_0.local_entrypoint()
+def smoke_vllm_0_35_0() -> None:
+    raise SystemExit(smoke_launch("vllm", "0.35.0", run=run_smoke_vllm_0_35_0.remote))
+
+
+@app_sglang_0_5_2.local_entrypoint()
+def smoke_sglang_0_5_2() -> None:
+    raise SystemExit(smoke_launch("sglang", "0.5.2", run=run_smoke_sglang_0_5_2.remote))
+
+
+@app_sglang_1_0_0.local_entrypoint()
+def smoke_sglang_1_0_0() -> None:
+    raise SystemExit(smoke_launch("sglang", "1.0.0", run=run_smoke_sglang_1_0_0.remote))
 
 
 APPS = {

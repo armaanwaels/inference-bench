@@ -5,7 +5,7 @@ name is the request name in the ledger (`results/SPEND.md`), and its date is the
 in UTC. The file holds one JSON object:
 
     {
-      "kind": "smoke", "repeats" or "correctness",
+      "kind": "smoke", "repeats", "correctness" or "image_smoke",
       "question": "what this run answers, one line",
       "limit_minutes": 45,
       "selection": {"engines": ["vllm", "sglang"], "cache": ["on", "off"], "concurrency": [1, 8, 32]},
@@ -26,8 +26,10 @@ in UTC. The file holds one JSON object:
 
   The engine version must have an image in `matrix.ENGINE_IMAGES`, and each mode must have
   correctness cells for it (SGLang 0.5.2 has no deterministic mode).
-- Other kinds (the smoke check of the current images, candidate) are added by later slices. Until
-  then they are refused.
+- "image_smoke" builds the correctness image of one engine version and checks it on CPU (the
+  `smoke_<engine>_<version>` entry point of `bench/modal_correctness.py`). It takes "engine" and
+  "version", the same as a correctness request, and no "modes". It uses no GPU.
+- Other kinds (candidate) are added by later slices. Until then they are refused.
 - Unknown keys and repeated keys are refused, so a typo never falls back to a default.
 
 The estimate:
@@ -35,7 +37,8 @@ The estimate:
 - "repeats": `matrix.estimate` of the selected cells for the number of passes (each pass starts
   its engines again), priced at the whole container rate the ledger uses (`spend.usd_per_second`).
 - "correctness": `matrix.correctness_estimate` of its cells, at the same container rate.
-- "smoke": `matrix.py` has no time model for it, so the estimate is the time limit itself.
+- "smoke" and "image_smoke": `matrix.py` has no time model for them, so the estimate is the time
+  limit itself.
 - The worst case is the full time limit charged the way the ledger charges a run whose outcome
   is unknown.
 
@@ -48,7 +51,10 @@ The decision is "go" only when every check passes. Otherwise it is "abort" with 
 - the ledger already has a row for this request;
 - the ledger cannot be read (a damaged ledger is never read as zero);
 - the running total plus the estimate, or plus the worst case, would reach 100 US dollars.
-  Spend must stay under 100, so reaching exactly 100 also aborts.
+  Spend must stay under 100, so reaching exactly 100 also aborts;
+- a correctness request whose engine version has no image smoke check that succeeded: no run
+  record in `results/runs/` with kind "image_smoke", that engine and version, and outcome
+  "success". A record that cannot be read never counts.
 
     python bench/gpu_request.py check FILE [--ledger PATH]
         exit 0 go, 1 abort, 2 the request file is invalid
@@ -75,17 +81,19 @@ BUDGET_USD = Decimal(100)
 MAX_LIMIT_MINUTES = matrix.MAX_RUN_MINUTES
 MAX_REPEATS = 10
 
-KINDS = ("smoke", "repeats", "correctness")
-GPU_BY_KIND = {"smoke": "none", "repeats": "L4", "correctness": "L4"}
+KINDS = ("smoke", "repeats", "correctness", "image_smoke")
+GPU_BY_KIND = {"smoke": "none", "repeats": "L4", "correctness": "L4", "image_smoke": "none"}
 KEYS_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection", "repeats"},
     "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
+    "image_smoke": {"kind", "question", "limit_minutes", "engine", "version"},
 }
 REQUIRED_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection"},
     "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
+    "image_smoke": {"kind", "question", "limit_minutes", "engine", "version"},
 }
 SELECTION_VALUES = {
     "engines": ("vllm", "sglang"),
@@ -111,6 +119,8 @@ class Request:
     # matrix.Cell for "repeats", matrix.CorrectnessCell for "correctness", empty for "smoke".
     cells: tuple
     repeats: int
+    # (engine, version) for "correctness" and "image_smoke", None for the other kinds.
+    image: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -172,13 +182,18 @@ def _selection(value) -> tuple[matrix.Cell, ...]:
     return cells
 
 
-def _correctness_cells(engine, version, modes) -> tuple[matrix.CorrectnessCell, ...]:
+def _engine_version(engine, version) -> tuple[str, str]:
     engines = sorted({e for e, _ in matrix.ENGINE_IMAGES})
     if not isinstance(engine, str) or engine not in engines:
         raise RequestError(f"engine must be one of {', '.join(engines)}, got {engine!r}")
     versions = sorted(v for e, v in matrix.ENGINE_IMAGES if e == engine)
     if not isinstance(version, str) or version not in versions:
         raise RequestError(f"version of {engine} must be one of {', '.join(versions)}, got {version!r}")
+    return engine, version
+
+
+def _correctness_cells(engine, version, modes) -> tuple[matrix.CorrectnessCell, ...]:
+    _engine_version(engine, version)
     if not isinstance(modes, list) or not modes:
         raise RequestError(f"modes must be a list with at least one item, got {modes!r}")
     for mode in modes:
@@ -232,17 +247,21 @@ def parse(path: Path) -> Request:
 
     cells: tuple = ()
     repeats = 1
+    image = None
     if kind == "repeats":
         cells = _selection(body["selection"])
         repeats = _positive_int(body.get("repeats", 1), "repeats", MAX_REPEATS)
     elif kind == "correctness":
         cells = _correctness_cells(body["engine"], body["version"], body["modes"])
+        image = (body["engine"], body["version"])
+    elif kind == "image_smoke":
+        image = _engine_version(body["engine"], body["version"])
 
-    return Request(path.stem, date, kind, question.strip(), limit, GPU_BY_KIND[kind], cells, repeats)
+    return Request(path.stem, date, kind, question.strip(), limit, GPU_BY_KIND[kind], cells, repeats, image)
 
 
 def _estimate_seconds(req: Request) -> Decimal:
-    if req.kind == "smoke":
+    if req.kind in ("smoke", "image_smoke"):
         return Decimal(req.limit_minutes * 60)
     if req.kind == "correctness":
         return Decimal(str(matrix.correctness_estimate(list(req.cells))["total_seconds"]))
@@ -257,8 +276,12 @@ def decide(
     ledger_total: Decimal | None,
     ledger_requests: tuple[str, ...] | list[str] = (),
     ledger_dates: tuple[str, ...] | list[str] = (),
+    smoked_images: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset(),
 ) -> Decision:
-    """Go, or abort with every reason. Pure: the caller reads the files."""
+    """Go, or abort with every reason. Pure: the caller reads the files.
+
+    smoked_images are the (engine, version) pairs whose image smoke check succeeded.
+    """
     seconds = _estimate_seconds(req)
     rate = spend.usd_per_second(req.gpu)
     estimate_minutes = (seconds / 60).quantize(spend.MINUTES, rounding=ROUND_UP)
@@ -279,6 +302,11 @@ def decide(
         reasons.append(f"request {req.name} is already in the ledger")
     if today in ledger_dates:
         reasons.append(f"the ledger already has a row from today ({today})")
+    if req.kind == "correctness" and req.image not in smoked_images:
+        engine, version = req.image
+        reasons.append(
+            f"no image_smoke check of {engine} {version} has succeeded yet, so its correctness image is untested"
+        )
     if ledger_total is None:
         reasons.append("the ledger cannot be read, so the running total is unknown")
     else:
@@ -291,16 +319,49 @@ def decide(
     return Decision(req, estimate_minutes, estimate_usd, worst_usd, ledger_total, tuple(reasons))
 
 
-def check(path: Path, *, today: str, ledger: Path = spend.LEDGER, requests_dir: Path | None = None) -> Decision:
-    """Parse a request file and decide, reading the other requests next to it and the ledger."""
+def smoked_images(records_dir: Path) -> frozenset[tuple[str, str]]:
+    """(engine, version) of every image_smoke run record with outcome "success".
+
+    A record that cannot be read, or is not an object, is skipped: it can only ever hold a request
+    back, never let one through.
+    """
+    found = set()
+    directory = Path(records_dir)
+    if not directory.is_dir():
+        return frozenset()
+    for path in sorted(directory.glob("*.json")):
+        try:
+            body = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(body, dict):
+            continue
+        if body.get("kind") == "image_smoke" and body.get("outcome") == "success":
+            engine, version = body.get("engine"), body.get("version")
+            if isinstance(engine, str) and isinstance(version, str):
+                found.add((engine, version))
+    return frozenset(found)
+
+
+def check(
+    path: Path,
+    *,
+    today: str,
+    ledger: Path = spend.LEDGER,
+    requests_dir: Path | None = None,
+    records_dir: Path | None = None,
+) -> Decision:
+    """Parse a request file and decide, reading the other requests next to it, the ledger and the
+    run records (by default `runs/` next to the ledger, so results/runs/)."""
     path = Path(path)
     req = parse(path)
     directory = Path(requests_dir) if requests_dir is not None else path.parent
     others = tuple(p.stem for p in directory.glob("*.json") if p.name != path.name)
+    smoked = smoked_images(Path(records_dir) if records_dir is not None else Path(ledger).parent / "runs")
     try:
         rows = spend.read(ledger)
     except spend.LedgerError as err:
-        decision = decide(req, today=today, other_requests=others, ledger_total=None)
+        decision = decide(req, today=today, other_requests=others, ledger_total=None, smoked_images=smoked)
         return Decision(
             decision.request,
             decision.estimate_minutes,
@@ -316,6 +377,7 @@ def check(path: Path, *, today: str, ledger: Path = spend.LEDGER, requests_dir: 
         ledger_total=rows[-1].total if rows else Decimal(0),
         ledger_requests=tuple(r.entry.request for r in rows),
         ledger_dates=tuple(r.entry.date for r in rows),
+        smoked_images=smoked,
     )
 
 

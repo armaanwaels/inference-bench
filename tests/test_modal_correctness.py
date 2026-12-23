@@ -120,7 +120,7 @@ def test_the_listed_files_alone_import_and_keep_the_prompt_set_path(tmp_path):
 # One app per engine version
 
 
-def test_there_is_one_app_per_engine_version_each_with_one_entry_point():
+def test_there_is_one_app_per_engine_version_each_with_its_run_and_smoke_entry_points():
     assert set(mc.APPS) == set(matrix.ENGINE_IMAGES)
     names = [app.name for app in mc.APPS.values()]
     assert len(set(names)) == len(names)
@@ -130,7 +130,9 @@ def test_there_is_one_app_per_engine_version_each_with_one_entry_point():
         entry = mc.entrypoint_name(engine, version)
         assert getattr(mc, entry).app is app
         assert getattr(mc, f"run_{entry}").app is app
-        assert len([r for r in runnables if r.app is app]) == 2
+        assert getattr(mc, f"smoke_{entry}").app is app
+        assert getattr(mc, f"run_smoke_{entry}").app is app
+        assert len([r for r in runnables if r.app is app]) == 4
 
 
 def test_entry_point_names_are_python_names():

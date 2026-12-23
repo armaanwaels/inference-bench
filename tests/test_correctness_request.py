@@ -51,6 +51,12 @@ def write(directory: Path, name: str, content) -> Path:
     return path
 
 
+def smoked(records_dir: Path, engine="vllm", version="0.35.0") -> None:
+    """A successful image smoke record, which a correctness request waits for (slice 22d)."""
+    record = {"request": "2026-12-20-image-smoke", "kind": "image_smoke", "outcome": "success"}
+    write(records_dir, f"2026-12-20-image-smoke-{engine}-{version}", {**record, "engine": engine, "version": version})
+
+
 def cells_of(engine, version, modes):
     return [
         c
@@ -70,6 +76,7 @@ def repo(tmp_path):
     (tmp_path / "results").mkdir()
     (tmp_path / "runs" / "requests").mkdir(parents=True)
     spend.create(tmp_path / "results" / "SPEND.md")
+    smoked(tmp_path / "results" / "runs")
     return tmp_path
 
 
@@ -143,6 +150,7 @@ def test_a_bad_correctness_request_is_refused_naming_the_field(requests_dir, con
 def test_the_estimate_is_the_correctness_estimate_of_its_cells_at_the_ledger_rate(requests_dir, tmp_path):
     ledger = tmp_path / "SPEND.md"
     spend.create(ledger)
+    smoked(tmp_path / "runs")
     decision = gpu_request.check(write(requests_dir, f"{TODAY}-c", body()), today=TODAY, ledger=ledger)
     seconds = Decimal(str(matrix.correctness_estimate(cells_of("vllm", "0.35.0", matrix.MODES))["total_seconds"]))
     assert decision.estimate_minutes == (seconds / 60).quantize(spend.MINUTES, rounding=ROUND_UP)

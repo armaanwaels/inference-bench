@@ -15,12 +15,15 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
    engine version in `bench/modal_correctness.py` with `--confirm` and the modes in the order of
    the request. A correctness cell that already has a directory in `results/correctness/` is bad
    input, so nothing is launched or charged for a run whose files could not be pulled.
+   `image_smoke` runs the `smoke_<engine>_<version>` entry point of `bench/modal_correctness.py`,
+   which builds that version's correctness image and checks it on CPU. A correctness request waits
+   until an image smoke check of its engine version has succeeded (step 3b).
 3. Check that MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set and have the shape Modal uses (an id
    starts with "ak-", a secret with "as-", no spaces or line breaks). Problems are named by
    variable only, never with a value. On a problem nothing is launched, no ledger row is written,
    and the run record says what is wrong. A dry run skips this check and says so.
-3b. Run the budget check of `bench/gpu_request.py` against `results/SPEND.md`. On abort, nothing
-   is launched and no ledger row is written.
+3b. Run the budget check of `bench/gpu_request.py` against `results/SPEND.md` and the run records
+   in `results/runs/`. On abort, nothing is launched and no ledger row is written.
 4. Run the command with the request's time limit. At the limit the client gets SIGINT, then
    SIGKILL after a grace period. `modal run` stops its app when the client exits, and no command
    here passes `--detach`. Every Modal function also has a fixed timeout (`matrix.py`).
@@ -28,7 +31,9 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
    `modal run` command, which includes image builds, so it is never less than the GPU time. A run
    that failed, timed out, or whose time is unknown is charged at its full limit (`spend.py`).
 6. Write `results/runs/<request>.json` with the decision, the command, the outcome, the cost and
-   the last lines of output, with Modal token values removed. The next day's cloud run reads it.
+   the last lines of output, with Modal token values removed. A correctness or image smoke record
+   also names its engine and version. The next day's cloud run reads it, and the budget check
+   reads the image smoke records.
 
 Exit codes: 0 the run succeeded, 1 refused by the token check or the budget check, 2 bad input, 3 the run failed or
 timed out. `--dry-run` stops after step 3b and prints the decision and the command.
@@ -153,12 +158,19 @@ def correctness_entrypoint(engine: str, version: str) -> str:
     return f"{engine}_{version.replace('.', '_')}"
 
 
+def image_smoke_entrypoint(engine: str, version: str) -> str:
+    """The CPU smoke entry point of one engine version in bench/modal_correctness.py."""
+    return "smoke_" + correctness_entrypoint(engine, version)
+
+
 def existing_correctness_cells(root: Path, req: gpu_request.Request) -> list[str]:
     """The cells of a correctness request that already have a directory in results/correctness/."""
     return [c.name for c in req.cells if (Path(root) / CORRECTNESS_DIR / c.name).exists()]
 
 
 def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
+    if req.kind == "image_smoke":
+        return ["modal", "run", f"{CORRECTNESS_APP}::{image_smoke_entrypoint(*req.image)}"]
     if req.kind == "correctness":
         first = req.cells[0]
         modes = list(dict.fromkeys(c.mode for c in req.cells))
@@ -299,6 +311,8 @@ def run_request(
         "limit_minutes": req.limit_minutes,
         "gpu": req.gpu,
     }
+    if req.image is not None:
+        identity["engine"], identity["version"] = req.image
     if not dry_run:
         problems = token_problems(os.environ if env is None else env)
         if problems:
@@ -313,7 +327,9 @@ def run_request(
             _write_record(root, req.name, record)
             return Outcome(1, "refused", "; ".join(problems), None, None)
 
-    decision = gpu_request.check(path, today=today, ledger=root / LEDGER, requests_dir=path.parent)
+    decision = gpu_request.check(
+        path, today=today, ledger=root / LEDGER, requests_dir=path.parent, records_dir=root / RECORDS_DIR
+    )
     base = {
         **identity,
         "decision": gpu_request.describe(decision).splitlines(),

@@ -15,7 +15,7 @@ from modal.volume import FileEntryType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from engine_server import PORT, environment, server_command  # noqa: E402
+from engine_server import PORT, environment, import_result, server_command  # noqa: E402
 from matrix import (  # noqa: E402
     DTYPE,
     ENGINE_PINS,
@@ -103,11 +103,8 @@ def _image_check(engine: str) -> dict:
             checks["loadgen_runs"] = "-concurrency" in (proc.stdout + proc.stderr)
         cmd = server_command(engine, prefix_caching=False)
         checks["server_command"] = cmd[-1].startswith("--")
-        # Importing for real is the point: a missing .so only shows up on import.
         done = subprocess.run([sys.executable, "-c", f"import {engine}"], capture_output=True, text=True)
-        error = (done.stderr or "").strip().splitlines()[-1] if done.returncode else ""
-        needs_gpu = any(word in error for word in ("CUDA", "GPU", "libcuda", "nvml", "Torch not compiled"))
-        checks["engine_import"] = done.returncode == 0 or needs_gpu
+        checks["engine_import"], error = import_result(done.returncode, done.stderr)
         if error:
             checks["engine_import_error"] = error[:200]
     checks["ok"] = all(v for k, v in checks.items() if isinstance(v, bool))
