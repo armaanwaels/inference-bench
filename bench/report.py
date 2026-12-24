@@ -95,6 +95,171 @@ def environment_block(cold: list[dict]) -> str:
     return "\n".join(rows)
 
 
+COMPARISON_FORMAT = "correctness-comparison-v1"
+VERDICTS = ("pass", "fail")
+BACKEND_NOTE_VERSIONS = {"0.20.2", "0.35.0"}
+
+
+def _version_key(version: str) -> tuple:
+    parts = str(version).split(".")
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts)
+
+
+def _read_comparison(path: Path) -> dict:
+    """One comparison.json, checked against the name of its directory. Anything odd is a ValueError."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{path} cannot be read: {error}") from error
+    if not isinstance(doc, dict) or doc.get("format") != COMPARISON_FORMAT:
+        raise ValueError(f"{path} is not a {COMPARISON_FORMAT} file")
+    if doc.get("verdict") not in VERDICTS:
+        raise ValueError(f"{path} has verdict {doc.get('verdict')!r}, expected pass or fail")
+    try:
+        engine = doc["reference"]["engine"]
+        profile = doc["reference"]["settings"]["profile"]
+        name = f"{engine['name']}-{engine['version']}-{engine['mode']}-{profile}"
+        doc["conditions"], doc["stability"]  # noqa: B018
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"{path} is missing a field: {error}") from error
+    if name != path.parent.name:
+        raise ValueError(f"{path} is for {name}, which does not match its directory {path.parent.name}")
+    return doc
+
+
+def counts_text(entry: dict) -> str:
+    """'3 of 16 differ, from token 5, 2 failed, 1 no reference', leaving out the parts that are zero."""
+    counts = entry["counts"]
+    text = f"{counts['mismatch']} of {counts['outputs']} differ"
+    if entry.get("first_position") is not None:
+        text += f", from token {entry['first_position']}"
+    if counts.get("failed"):
+        text += f", {counts['failed']} failed"
+    if counts.get("no_reference"):
+        text += f", {counts['no_reference']} no reference"
+    return text
+
+
+def largest_gap(comparison: dict) -> float | None:
+    """The largest logprob gap over the conditions and the restart check, or None if none was measured."""
+    gaps = [c.get("largest_logprob_gap") for c in comparison["conditions"]]
+    if comparison.get("stability"):
+        gaps.append(comparison["stability"]["restart"].get("largest_logprob_gap"))
+    gaps = [g for g in gaps if g is not None]
+    return max(gaps) if gaps else None
+
+
+def correctness_section(directory: Path) -> str:
+    """Markdown for the comparison.json files in results/correctness/<cell>/, or "" when there are none.
+
+    Raises ValueError on a file that cannot be read, so a damaged result is never a silent gap.
+    """
+    directory = Path(directory)
+    if not directory.is_dir():
+        return ""
+    cells = sorted(p for p in directory.iterdir() if p.is_dir())
+    if not cells:
+        return ""
+    docs = [_read_comparison(p / "comparison.json") for p in cells if (p / "comparison.json").is_file()]
+    incomplete = [p.name for p in cells if not (p / "comparison.json").is_file()]
+
+    def key(doc: dict) -> tuple:
+        engine = doc["reference"]["engine"]
+        return (
+            engine["name"],
+            _version_key(engine["version"]),
+            engine["mode"],
+            doc["reference"]["settings"]["profile"],
+        )
+
+    docs.sort(key=key)
+    conditions: list[str] = []
+    for doc in docs:
+        for entry in doc["conditions"]:
+            if entry["condition"]["name"] not in conditions:
+                conditions.append(entry["condition"]["name"])
+
+    lines = [
+        "",
+        "## Correctness",
+        "",
+        "Each cell sends the same prompts with the same settings alone (the reference pass) and under"
+        " each condition below, and compares the output token lists. A condition `bN-fM` sends batches"
+        " of N prompts with M requests in flight; `-sN` shuffles the order with seed N and `-gN` adds N"
+        " streams of background requests. Restart compares the reference pass of a second fresh server"
+        " with the first. Cold compares the first request of each server with its warm repeat. The"
+        " token lists decide the verdict; the logprob gap is reported next to them. Every cell runs"
+        " with prefix caching off. One run of the suite per cell.",
+        "",
+    ]
+    if docs:
+        head = ["Engine", "Version", "Mode", "Profile", "Verdict", "Restart", "Cold", *conditions]
+        head += ["Largest logprob gap", "On mismatch"]
+        lines.append("| " + " | ".join(head) + " |")
+        lines.append("|" + "---|" * len(head))
+        reasons: list[str] = []
+        for doc in docs:
+            ref = doc["reference"]
+            engine, settings = ref["engine"], ref["settings"]
+            stable = doc["stability"]
+            restart = "not run" if stable is None else counts_text(stable["restart"])
+            cold = "not run" if stable is None else ", ".join(c["verdict"].replace("_", " ") for c in stable["cold"])
+            by_name = {c["condition"]["name"]: c for c in doc["conditions"]}
+            gap = largest_gap(doc)
+            rule = (ref.get("expectation") or {}).get("mismatch", "fail")
+            if rule == "report":
+                reason = (ref.get("expectation") or {}).get("reason")
+                if reason and reason not in reasons:
+                    reasons.append(reason)
+            cells = [
+                engine["name"],
+                engine["version"],
+                engine["mode"],
+                settings["profile"],
+                doc["verdict"],
+                restart,
+                cold,
+                *(counts_text(by_name[n]) if n in by_name else "not run" for n in conditions),
+                "none" if gap is None else f"{gap:.4g}",
+                "report only" if rule == "report" else "fail",
+            ]
+            lines.append("| " + " | ".join(str(c) for c in cells) + " |")
+        lines.append("")
+        prompt_sets = sorted(
+            {
+                f"{d['reference']['prompt_set']['name']} (sha256 {d['reference']['prompt_set']['sha256'][:12]})"
+                for d in docs
+            }
+        )
+        max_tokens = sorted({str(d["reference"]["settings"]["max_tokens"]) for d in docs})
+        profiles = sorted(
+            {
+                f"{d['reference']['settings']['profile']} (temperature {d['reference']['settings']['temperature']},"
+                f" top_p {d['reference']['settings']['top_p']}, seed {d['reference']['settings']['seed']})"
+                for d in docs
+            }
+        )
+        lines.append(
+            f"Prompt set {', '.join(prompt_sets)}, max_tokens {', '.join(max_tokens)}. Profiles: {'; '.join(profiles)}."
+            " Each cell's files are in `results/correctness/<cell>/`."
+        )
+        for reason in reasons:
+            lines += ["", f'On mismatch "report only": {reason}. Such a mismatch is shown and does not fail the gate.']
+        vllm_versions = {
+            d["reference"]["engine"]["version"] for d in docs if d["reference"]["engine"]["name"] == "vllm"
+        }
+        if BACKEND_NOTE_VERSIONS <= vllm_versions:
+            lines += [
+                "",
+                "vLLM 0.35.0 serves this model through its Transformers backend and the pin 0.20.2 through"
+                " vLLM's own model code (read in the released source, see `AUTOPILOT/UPSTREAM.md`), so a"
+                " difference between the two vLLM versions can come from that.",
+            ]
+    if incomplete:
+        lines += ["", f"Incomplete, no comparison.json: {', '.join(incomplete)}."]
+    return "\n".join(lines) + "\n"
+
+
 def chart(summaries: list[dict], path: Path) -> None:
     import matplotlib
 
@@ -124,7 +289,13 @@ def chart(summaries: list[dict], path: Path) -> None:
 
 def main() -> None:
     summaries, cold = load()
-    (RESULTS / "summary.md").write_text(table(summaries) + cold_start_table(cold) + environment_block(cold))
+    try:
+        correctness = correctness_section(RESULTS / "correctness")
+    except ValueError as error:
+        sys.exit(f"report: {error}")
+    (RESULTS / "summary.md").write_text(
+        table(summaries) + cold_start_table(cold) + environment_block(cold) + correctness
+    )
     chart(summaries, RESULTS / "tokens_per_sec.png")
     print(f"wrote {RESULTS / 'summary.md'} and {RESULTS / 'tokens_per_sec.png'} from {len(summaries)} cells")
 

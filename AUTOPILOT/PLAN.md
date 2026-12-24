@@ -9,9 +9,9 @@ end.
 One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
 (13a and 13b), slice 18 on Dec 14 (18a and 18b), slice 22 on Dec 19 (22a and 22b), and slice 22b
 on Dec 20 (22b and 22c), and slice 22c on Dec 21 (22c and 22d). No run happened on Dec 22, so slice
-22d was done on Dec 23. From slice 23 on, slice N lands on Nov 26 plus N + 5 days, and slice 37 lands
-on Jan 7, 2027, inside the allowed window (not before Dec 16, 2026, not after Jan 25, 2027). Every
-lost day moves the end date by one day.
+22d was done on Dec 23. Slice 23 was split on Dec 24 (23a and 23b). From slice 24 on, slice N lands on
+Nov 26 plus N + 6 days, and slice 37 lands on Jan 8, 2027, inside the allowed window (not before Dec
+16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -449,13 +449,21 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   first correctness request covers vLLM 0.35.0 in default and batch-invariant mode; the pin 0.20.2
   is a second request on a later day (slice 20). Test: the command, the refusal, the smoke function
   list against `matrix.CURRENT_RELEASES`.
-- [ ] **23. Correctness section of the report. Request: correctness, SGLang.** Before the request,
-  read in the SGLang 1.0.0 source whether the server sends itself a warm-up request after
-  `/v1/models` answers. If it does, that request could run next to the first reference requests, and
-  the runner has to wait for it. `report.py` adds a correctness section from the
+- [x] **23a. Correctness section of the report, and the SGLang warm-up check.** Done Dec 24, 2026
+  (split from slice 23 under rule 9; the day's request was a smoke request, refused at the token
+  check, see the Dec 24 edit). `report.py` adds a correctness section from the
   `comparison.json` files in `results/correctness/`: mismatches per engine, mode and
   condition. With no files the output is unchanged. Test: fixtures. The real section is generated
-  from the vLLM files if they have arrived, and again when the SGLang files arrive.
+  from the vLLM files if they have arrived, and again when the SGLang files arrive. The SGLang 1.0.0
+  source was read: it does send itself a warm-up request (see the Dec 24 edit).
+- [ ] **23b. The runner waits for SGLang's warm-up. Request: correctness, SGLang.** SGLang 1.0.0
+  answers `/v1/models` before its own warm-up request has run, so the runner's first request (the
+  cold record) can run next to it and is not the first request of the process. Read the same code in
+  the pin 0.5.2, then either start SGLang correctness servers with `--skip-server-warmup` or wait
+  until the warm-up is over without sending a request of our own (`/health` sends one by default in
+  1.0.0). The choice is recorded in `server.json`. Test: a mock that sends itself a warm-up request
+  after it answers `/v1/models`, with the cold record taken only after it. The SGLang request waits
+  for this slice and for its image smoke check.
 
 ### Part E: confidence intervals (goal 1)
 
@@ -816,3 +824,28 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   version counts, and a record that cannot be read is skipped, so it can only hold a request back.
   Correctness and image smoke records now name their engine and version. The Dec 23 smoke request
   was refused at the token check, for the sixteenth time. No slice was added or removed.
+- **Dec 24, 2026 (slice 23a).** Slice 23 held the report section, the SGLang warm-up check and, as
+  the check showed, a change to the runner, more than a 15 minute review, so under rule 9 it was
+  split: 23a (the report section and the source check) was done today and 23b (the runner change) is
+  next and carries the SGLang request. One slice was added, and the end date moved from Jan 7 to Jan
+  8, 2027. What the source check found, in the sglang 1.0.0 wheel from PyPI (cp313 manylinux, SHA-256
+  6afbf379f167779d3f7275970f78f085854b14cbe0af1dcb9e1d91d52f7d8a76),
+  `sglang/srt/entrypoints/http_server.py`: the server starts a thread (`_wait_and_warmup`) that polls
+  `/model_info`, then posts one request to `/generate` (the text "The capital city of France is",
+  temperature 0, `max_new_tokens` 8), and only after it answers sets the server status to `Up`. The
+  route `/v1/models` has no status check, so it answers while the status is still `Starting`, and the
+  runner's readiness check (`/v1/models` answers 200) can pass before the warm-up has run. `/health`
+  returns 503 while the status is `Starting`; once `Up` it generates one token itself unless
+  `SGLANG_ENABLE_HEALTH_ENDPOINT_GENERATION` is turned off (default on). The warm-up is skipped with
+  `--skip-server-warmup`. vLLM was not read for this today. Choices made in 23a: (1) The section has
+  one row per cell (engine, version, mode, profile, sorted with versions as numbers) and one column
+  per condition, in the order the runs list them; a cell that lacks a condition says "not run". (2)
+  Each condition cell says how many outputs differ, from which token, and any failed requests or
+  missing references; restart uses the same words, cold gives the verdict of each reference pass. (3)
+  A comparison that cannot be read, has another format, or names a cell other than its directory is
+  an error and the report stops, so a damaged result is never a silent gap. A cell directory with no
+  `comparison.json` is listed as incomplete. (4) When both vLLM 0.20.2 and 0.35.0 are in the table,
+  the section carries the Transformers backend note of the Dec 18 edit. (5) "On mismatch" shows the
+  file's `expectation` ("report only" for the seeded profile on SGLang default mode before 1.0.0), with
+  its reason under the table; the verdict column is the file's own verdict. The Dec 24 smoke request
+  was refused at the token check, for the seventeenth time.

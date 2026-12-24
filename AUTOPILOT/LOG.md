@@ -4,6 +4,16 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 24, 2026. STILL NEEDED (seventeenth refusal): the Modal secrets are still not Modal tokens.**
+  The Dec 24 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 23
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. Slice 23 was split today, so the plan now ends Jan 8, 2027. The 17
+  planned requests no longer fit before slice 36 (Jan 7); slice 36 will work on what has arrived, or
+  the end date moves (the window closes Jan 25, 2027). Upstream rule (Dec 17): `UPSTREAM.md` still
+  has reproduction steps but no reproduction that was run. The exact commands for the fix are entry 1
+  in `RUN_THESE.md`.
+
 - **Dec 23, 2026. STILL NEEDED (sixteenth refusal): the Modal secrets are still not Modal tokens.**
   The Dec 23 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 21
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -2241,6 +2251,82 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 
 - Slice 23: correctness section of the report (and, before the SGLang request, the warm-up check in
   the SGLang 1.0.0 source). The day's request is a new smoke request if the secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it.
+
+## Dec 24, 2026: slice 23a (correctness section of the report, SGLang warm-up check)
+
+**Actions result of the last push**
+
+- Run 51463796340, workflow `test`, on `autopilot` at ac7f60a (Dec 23 log): concluded success.
+- Run 51463796262, workflow `loadgen-mock`, on `autopilot` at ac7f60a: concluded success.
+- The Dec 23 `gpu-run` run 51462479557 was read and logged on Dec 23.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:19 UTC, so the request went first to land inside the UTC day. The suite
+  passed on ac7f60a plus the request file (853 passed, Python 3.11), and the local budget check said
+  go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-24-smoke.json` (kind `smoke`, limit 30 minutes) in commit 5da3110 at
+  23:20 UTC.
+- Run 51685421594, workflow `gpu-run`, on 5da3110: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:28 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 84764ec with `results/runs/2026-12-24-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 5da3110: concluded success (runs 51685421582 and 51685421624).
+
+**Slice 23a done (code, and the SGLang source check)**
+
+- `bench/report.py` has `correctness_section(directory)`. It reads every
+  `results/correctness/<cell>/comparison.json` and writes a "Correctness" section under the existing
+  tables of `results/summary.md`: one row per cell with its verdict, restart and cold results, one
+  column per condition (how many outputs differ, from which token, failed requests, missing
+  references), the largest logprob gap, and whether a mismatch fails or is reported only. Below the
+  table: the prompt set and its hash, `max_tokens`, the profile settings, the reason for any "report
+  only" row, the backend note when both vLLM versions are present, and any cell directory that has no
+  `comparison.json` yet. The section says "one run of the suite per cell".
+- With no `results/correctness/` directory the section is empty, and `results/summary.md` is byte for
+  byte what it was: `python bench/report.py` was run on the repository and `summary.md` did not change.
+  The chart PNG it rewrote differed in bytes only and was not committed.
+- A damaged `comparison.json` stops the report with a message; it is never skipped.
+- No real section was generated: no correctness result file exists yet.
+- SGLang 1.0.0 source check (details in PLAN.md, Dec 24 edit): the server sends itself one warm-up
+  request to `/generate` after `/model_info` answers, and `/v1/models` answers before that request
+  has run. So the runner's readiness check can pass early, and the cold record would not be the first
+  request of the process. The fix is slice 23b, before any SGLang correctness request.
+
+**Plan changes (logged in PLAN.md, "Edits after the Nov 26 revision", Dec 24)**
+
+- Slice 23 split into 23a (done today) and 23b (the runner waits for SGLang's warm-up, and carries
+  the SGLang request). One slice added; the end date moves from Jan 7 to Jan 8, 2027.
+
+**Tests**
+
+- New `tests/test_report_correctness.py`, 26 tests, written first and seen failing (24 failed, 2
+  passed: the 2 guard behaviour that already held, that `load` ignores the correctness directory and
+  that the summary is unchanged without it). One fixture was wrong at first (a seeded cell run alone
+  is the first profile of its process, so it does have a cold record) and was fixed to run both
+  profiles of the SGLang pin together, as the runner does. The fixtures are made by running
+  `correctness_run.run_mode` against the mock (clean, batch fault, restart fault), so they have the
+  real file format; they live in pytest's temporary directories.
+- Two lines were broken on purpose (the directory name check turned off; the backend note shown for
+  any vLLM version): each made one test fail. Both were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 879 passed.
+- `uv run --python 3.13 pytest -q`: 879 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 48 files already formatted.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 23b: the runner waits for SGLang's warm-up (read the pin 0.5.2 too). The day's request is a
+  new smoke request if the secrets are still wrong.
 
 **Armaan must do**
 
