@@ -171,7 +171,7 @@ def _bench_check(root: Path, engine: str, modes: list[str]) -> tuple[dict | None
         f"sys.path.insert(0, {str(Path(root) / 'bench')!r})\n"
         f"import {', '.join(BENCH_MODULES)}\n"
         f"record = correctness.prompt_set_record({PROMPT_SET!r})\n"
-        f"commands = {{m: engine_server.server_command({engine!r}, prefix_caching=False, mode=m) for m in {modes!r}}}\n"
+        f"commands = {{m: engine_server.correctness_command({engine!r}, m) for m in {modes!r}}}\n"
         "print(json.dumps({'prompt_set': record['path'], 'commands': commands}))\n"
     )
     done = subprocess.run([sys.executable, "-I", "-c", code], cwd=root, capture_output=True, text=True)
@@ -218,7 +218,17 @@ def image_check(
     report["prompt_set"] = result["prompt_set"] if result else None
     commands = result["commands"] if result else {}
     report["server_commands"] = bool(modes) and all("--port" in commands.get(m, []) for m in modes)
-    checks = ("version_matches", "engine_import", "files_present", "bench_import", "server_commands")
+    # Plan slice 23b: the image's copy of engine_server must skip SGLang's own warm-up request too.
+    flags = engine_server.CORRECTNESS_FLAGS[engine]
+    report["correctness_flags"] = bool(modes) and all(all(flag in commands.get(m, []) for flag in flags) for m in modes)
+    checks = (
+        "version_matches",
+        "engine_import",
+        "files_present",
+        "bench_import",
+        "server_commands",
+        "correctness_flags",
+    )
     report["ok"] = all(report[k] for k in checks)
     return report
 
@@ -316,7 +326,7 @@ def _run(engine: str, version: str, modes: str, commit: str, run_id: str) -> lis
     report = []
     try:
         for mode, cells in cells_by_mode(engine, version, modes).items():
-            command = engine_server.server_command(engine, prefix_caching=False, mode=mode)
+            command = engine_server.correctness_command(engine, mode)
             start = correctness_run.engine_starts(engine, mode, command, engine_server.PORT)
             print(f"== {engine} {version} {mode}: {', '.join(c.name for c in cells)}", flush=True)
             try:

@@ -26,9 +26,12 @@ no request succeeded, stops it with EngineError, because what follows would only
 engine_starts gives the `start` argument of run_mode for a real engine process. Each process gets
 its own empty VLLM_CACHE_ROOT and TRITON_CACHE_DIR: vLLM saves autotuning results on disk, so a
 second process could read the pick of the first one and agree with it for the wrong reason.
+SGLang sends itself a warm-up request after /v1/models already answers, so its command must skip
+that request (engine_server.correctness_command), or the cold record would be its second request.
+engine_starts refuses a command without the flag, and server.json records the choice.
 
 There is no command line. The Modal entry point of slice 22b calls this module inside the engine
-container. Standard library only.
+container. Standard library and the bench modules only.
 """
 
 from __future__ import annotations
@@ -51,6 +54,7 @@ from pathlib import Path
 import correctness
 import correctness_client as client
 import correctness_compare
+import engine_server
 import matrix
 
 SERVER_FORMAT = "correctness-server-v1"
@@ -258,7 +262,15 @@ def engine_starts(
     stop_limit_s: float = STOP_LIMIT_S,
     poll_s: float = 2.0,
 ) -> Start:
-    """The `start` argument of run_mode: command as a child process that serves on 127.0.0.1:port."""
+    """The `start` argument of run_mode: command as a child process that serves on 127.0.0.1:port.
+
+    A command that lacks a correctness flag of its engine (engine_server.CORRECTNESS_FLAGS) is
+    refused here, before anything starts: an SGLang server that sends itself its warm-up request
+    would take the place of the cold record (plan slice 23b).
+    """
+    missing = [flag for flag in engine_server.CORRECTNESS_FLAGS[engine] if flag not in command]
+    if missing:
+        raise ValueError(f"the {engine} command lacks {', '.join(missing)}, so the cold record would not be first")
     url = f"http://127.0.0.1:{port}"
 
     @contextlib.contextmanager
@@ -285,6 +297,7 @@ def engine_starts(
                     "command": list(command),
                     "mode_env": matrix.mode_env(engine, mode),
                     "empty_cache_dirs": list(CACHE_VARIABLES),
+                    "server_warmup": engine_server.server_warmup(engine),
                 }
                 yield Running(url, time.monotonic() - began, details, check, proc)
             finally:

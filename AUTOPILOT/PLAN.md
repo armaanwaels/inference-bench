@@ -456,7 +456,9 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   condition. With no files the output is unchanged. Test: fixtures. The real section is generated
   from the vLLM files if they have arrived, and again when the SGLang files arrive. The SGLang 1.0.0
   source was read: it does send itself a warm-up request (see the Dec 24 edit).
-- [ ] **23b. The runner waits for SGLang's warm-up. Request: correctness, SGLang.** SGLang 1.0.0
+- [x] **23b. The runner waits for SGLang's warm-up. Request: correctness, SGLang.** Code done Dec 25,
+  2026 (the day's request was a smoke request, refused at the token check, see the Dec 25 edit;
+  the SGLang request still waits for its image smoke check). SGLang 1.0.0
   answers `/v1/models` before its own warm-up request has run, so the runner's first request (the
   cold record) can run next to it and is not the first request of the process. Read the same code in
   the pin 0.5.2, then either start SGLang correctness servers with `--skip-server-warmup` or wait
@@ -849,3 +851,31 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   file's `expectation` ("report only" for the seeded profile on SGLang default mode before 1.0.0), with
   its reason under the table; the verdict column is the file's own verdict. The Dec 24 smoke request
   was refused at the token check, for the seventeenth time.
+- **Dec 25, 2026 (slice 23b).** The pin was read: sglang 0.5.2 from PyPI (py3-none-any wheel,
+  SHA-256 83aae146f3913ed0802bb1ea356facff47efe0e7d18041a3f143de9ef6e44b2c),
+  `sglang/srt/entrypoints/http_server.py`. It has the same warm-up as 1.0.0: `_wait_and_warmup`
+  polls `/get_model_info`, posts one request to `/generate` ("The capital city of France is",
+  temperature 0, `max_new_tokens` 8) and only then sets the status to `Up`; `/v1/models` has no
+  status check; `/health` returns 503 while `Starting` and, once `Up`, always generates one token
+  (0.5.2 has no switch to turn that off); there is no `/ready` (1.0.0 has one). The flag
+  `--skip-server-warmup` is in both: an argparse flag in 0.5.2 `server_args.py`, and in 1.0.0 the
+  field `skip_server_warmup` of `arg_groups/fields/serving.py`, turned into the same flag name by
+  `arg_groups/arg_utils.py`. With the flag, both versions set the status to `Up` at once and send
+  nothing. Choices made in 23b: (1) SGLang correctness servers start with `--skip-server-warmup`,
+  in both versions and every mode, instead of waiting for the warm-up, because 0.5.2 has no
+  endpoint that says the warm-up is over without generating a token of its own, and one rule for
+  the pin and the current release keeps them comparable. The cold record is then the first request
+  of the process on SGLang too. (2) The flag is added by `engine_server.correctness_command`;
+  `server_command`, used by the performance app, is unchanged, so the performance cells keep the
+  warm-up. (3) `correctness_run.engine_starts` refuses an SGLang command without the flag before
+  anything starts, and each process in `server.json` has `server_warmup` ("skipped with
+  --skip-server-warmup" for SGLang, "engine default" for vLLM). (4) The image smoke check builds
+  the correctness commands from the image's copy and has a new check, `correctness_flags`, so an
+  image whose copy lacks the flag fails before any GPU is paid for. (5) The mock has
+  `--self-warmup` (it sends itself one request at start and answers `/v1/models` once that request
+  has its number) and `--skip-server-warmup`. Not checked: whether vLLM 0.20.2 or 0.35.0 sends
+  itself an HTTP request after `/v1/models` answers; vLLM was not read for this. Not tested: that
+  the installed SGLang accepts the flag on a GPU container; a wrong flag would stop the engine
+  before any request, and the runner reports that as an engine error. No slice was added or removed,
+  so the end date stays Jan 8, 2027. The Dec 25 smoke request was refused at the token check, for
+  the eighteenth time.

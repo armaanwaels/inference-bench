@@ -26,6 +26,12 @@ request served next to one with a different max_tokens differs from a chosen pos
 script can also make the server drop the seed of sampled requests (drop_seed), like an engine
 that ignores the per-request seed. The format is in the docstring of parse_script.
 
+With self_warmup (--self-warmup) the mock acts like an SGLang server at start: it sends itself one
+completion request (the text "The capital city of France is", temperature 0, max_tokens 8) and
+answers /v1/models once that request has its number, so it is the first request of the process
+and takes any cold fault. skip_warmup (--skip-server-warmup, the SGLang flag) turns that off. Plan
+slice 23b.
+
 Standard library only. It listens on 127.0.0.1.
 """
 
@@ -38,6 +44,7 @@ import secrets
 import sys
 import threading
 import time
+import urllib.request
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -45,6 +52,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DEFAULT_MODEL = "mock-model"
 DEFAULT_MAX_TOKENS = 16
+WARMUP_HEADER = "X-Mock-Warmup"
+WARMUP_BODY = {"prompt": "The capital city of France is", "max_tokens": 8, "temperature": 0}
+WARMUP_WAIT_S = 10.0
 DEFAULT_TOKENS_PER_CHUNK = 1
 MAX_LOGPROBS = 20
 MAX_BODY_BYTES = 8 * 1024 * 1024
@@ -656,6 +666,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 - the name is set by the base class
         if self.path == "/v1/models":
+            # Like SGLang: /v1/models answers while the warm-up request is still being served.
+            self.server.warmup_numbered.wait(timeout=WARMUP_WAIT_S)
             model = self.server.model
             self._send_json(200, {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "mock"}]})
             return
@@ -683,6 +695,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         arrived = time.monotonic()
         number, in_flight, mixed = self.server.accept_request(completion.max_tokens)
+        if self.headers.get(WARMUP_HEADER):
+            self.server.warmup_numbered.set()
         try:
             script = self.server.script
             if script.drop_seed and completion.sampling:
@@ -728,7 +742,8 @@ class MockServer:
     tokens_per_chunk is how many tokens one stream frame carries. It can come from the script
     instead, but not from both. script sets timing and faults, see parse_script. instance stands
     for the server process: the restart fault makes output depend on it. A new server gets a
-    random instance unless one is given, so two servers act like two processes.
+    random instance unless one is given, so two servers act like two processes. self_warmup makes
+    the server send itself one request when it starts, as SGLang does, unless skip_warmup is set.
     """
 
     def __init__(
@@ -738,6 +753,8 @@ class MockServer:
         tokens_per_chunk: int | None = None,
         script: Script | None = None,
         instance: int | None = None,
+        self_warmup: bool = False,
+        skip_warmup: bool = False,
     ):
         script = script or Script()
         if instance is None:
@@ -782,6 +799,30 @@ class MockServer:
         self._httpd.accept_request = accept_request
         self._httpd.finish_request_count = finish_request_count
         self._thread: threading.Thread | None = None
+        self._warmup_due = self_warmup and not skip_warmup
+        self._httpd.warmup_numbered = threading.Event()
+        self._warmup_done = threading.Event()
+        if not self._warmup_due:
+            self._httpd.warmup_numbered.set()
+            self._warmup_done.set()
+
+    def _send_warmup(self) -> None:
+        """The request SGLang sends itself after it starts. A failure only ends the wait for it."""
+        body = json.dumps({"model": self._httpd.model, **WARMUP_BODY}).encode()
+        headers = {"Content-Type": "application/json", WARMUP_HEADER: "1"}
+        request = urllib.request.Request(f"{self.url}/v1/completions", data=body, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=WARMUP_WAIT_S) as response:
+                response.read()
+        except OSError:
+            pass
+        finally:
+            self._httpd.warmup_numbered.set()
+            self._warmup_done.set()
+
+    def wait_for_warmup(self, timeout: float | None = None) -> bool:
+        """True once the warm-up request has been answered, or at once when none is due."""
+        return self._warmup_done.wait(timeout)
 
     @property
     def completions_seen(self) -> int:
@@ -810,7 +851,12 @@ class MockServer:
         # The short poll interval keeps stop() quick, which matters with one server per test.
         self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self._thread.start()
+        self._start_warmup()
         return self
+
+    def _start_warmup(self) -> None:
+        if self._warmup_due:
+            threading.Thread(target=self._send_warmup, daemon=True).start()
 
     def stop(self) -> None:
         if self._thread is not None:
@@ -820,6 +866,7 @@ class MockServer:
         self._httpd.server_close()
 
     def serve_forever(self) -> None:
+        self._start_warmup()
         try:
             self._httpd.serve_forever()
         finally:
@@ -844,6 +891,8 @@ def main() -> None:
     )
     ap.add_argument("--script", help="JSON file with timing and faults, see parse_script")
     ap.add_argument("--instance", type=int, default=None, help="process number for the restart fault (default random)")
+    ap.add_argument("--self-warmup", action="store_true", help="send itself one request at start, as SGLang does")
+    ap.add_argument("--skip-server-warmup", action="store_true", help="do not send that request (the SGLang flag)")
     args = ap.parse_args()
     if args.tokens_per_chunk is not None and args.tokens_per_chunk < 1:
         ap.error("--tokens-per-chunk must be at least 1")
@@ -855,6 +904,8 @@ def main() -> None:
             tokens_per_chunk=args.tokens_per_chunk,
             script=script,
             instance=args.instance,
+            self_warmup=args.self_warmup,
+            skip_warmup=args.skip_server_warmup,
         )
     except (OSError, ValueError) as error:
         print(f"mock_server: {error}", file=sys.stderr)

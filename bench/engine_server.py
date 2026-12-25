@@ -60,6 +60,31 @@ def server_command(engine: str, prefix_caching: bool, mode: str = "default") -> 
     raise ValueError(engine)
 
 
+# Plan slice 23b. SGLang answers /v1/models before it has sent itself its warm-up request (0.5.2
+# and 1.0.0, read from the PyPI wheels on Dec 24 and Dec 25, 2026), so the correctness runner's
+# cold record could be the second request of the process. Both versions take this flag, and 0.5.2
+# has no endpoint that says the warm-up is over without generating a token of its own.
+SKIP_WARMUP_FLAG = "--skip-server-warmup"
+CORRECTNESS_FLAGS = {"vllm": (), "sglang": (SKIP_WARMUP_FLAG,)}
+
+
+def correctness_command(engine: str, mode: str) -> list[str]:
+    """Start command of a correctness server: no prefix caching, and the warm-up of SGLang skipped.
+
+    The performance cells keep server_command as it is, warm-up included.
+    """
+    if engine not in CORRECTNESS_FLAGS:
+        raise ValueError(engine)
+    return server_command(engine, prefix_caching=False, mode=mode) + list(CORRECTNESS_FLAGS[engine])
+
+
+def server_warmup(engine: str) -> str:
+    """What server.json says about the engine's own warm-up request in a correctness run."""
+    if engine not in CORRECTNESS_FLAGS:
+        raise ValueError(engine)
+    return f"skipped with {SKIP_WARMUP_FLAG}" if CORRECTNESS_FLAGS[engine] else "engine default"
+
+
 # Words in the last line of a failed `import <engine>` on a CPU container that mean only "no GPU here".
 GPU_ONLY_WORDS = ("CUDA", "GPU", "libcuda", "nvml", "Torch not compiled")
 

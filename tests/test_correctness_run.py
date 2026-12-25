@@ -251,6 +251,7 @@ def test_engine_starts_gives_a_ready_server_and_stops_it(port):
             "command": mock_command(port),
             "mode_env": {"VLLM_BATCH_INVARIANT": "1"},
             "empty_cache_dirs": ["VLLM_CACHE_ROOT", "TRITON_CACHE_DIR"],
+            "server_warmup": "engine default",
         }
     assert not answers(port)
 

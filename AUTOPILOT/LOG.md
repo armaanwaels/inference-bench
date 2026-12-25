@@ -4,6 +4,16 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 25, 2026. STILL NEEDED (eighteenth refusal): the Modal secrets are still not Modal tokens.**
+  The Dec 25 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 24
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. The plan still ends Jan 8, 2027 (no slice was added today). The 17
+  planned requests no longer fit before slice 36 (Jan 7); slice 36 will work on what has arrived, or
+  the end date moves (the window closes Jan 25, 2027). Upstream rule (Dec 17): `UPSTREAM.md` still
+  has reproduction steps but no reproduction that was run. The exact commands for the fix are entry 1
+  in `RUN_THESE.md`.
+
 - **Dec 24, 2026. STILL NEEDED (seventeenth refusal): the Modal secrets are still not Modal tokens.**
   The Dec 24 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 23
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -2327,6 +2337,84 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 
 - Slice 23b: the runner waits for SGLang's warm-up (read the pin 0.5.2 too). The day's request is a
   new smoke request if the secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it.
+
+## Dec 25, 2026: slice 23b (the runner skips SGLang's own warm-up request)
+
+**Actions result of the last push**
+
+- Run 51686120505, workflow `test`, on `autopilot` at 5644b01 (Dec 24 log): concluded success.
+- Run 51686120447, workflow `loadgen-mock`, on `autopilot` at 5644b01: concluded success.
+- The Dec 24 `gpu-run` run 51685421594 was read and logged on Dec 24.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:19 UTC, so the request went first to land inside the UTC day. The suite
+  passed on 5644b01 plus the request file (880 passed, Python 3.11), and the local budget check said
+  go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-25-smoke.json` (kind `smoke`, limit 30 minutes) in commit 8c88c6d at
+  23:21 UTC.
+- Run 51863471161, workflow `gpu-run`, on 8c88c6d: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:41 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 5b7f4fe with `results/runs/2026-12-25-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 8c88c6d: concluded success (runs 51863471193 and 51863471417).
+
+**Slice 23b done (code, and the SGLang 0.5.2 source check)**
+
+- The pin was read from the PyPI wheel (details and hashes in PLAN.md, Dec 25 edit). SGLang 0.5.2
+  has the same warm-up as 1.0.0, `/v1/models` answers before it, and `/health` generates a token of
+  its own once the server is up, with no switch to turn that off and no `/ready`. Both versions take
+  `--skip-server-warmup`.
+- Choice: SGLang correctness servers start with `--skip-server-warmup`, in both versions and every
+  mode. `engine_server.correctness_command(engine, mode)` adds it; `server_command` and so the
+  performance cells are unchanged. `bench/modal_correctness.py` uses the new command for the GPU run
+  and for the image smoke check.
+- `correctness_run.engine_starts` refuses an SGLang command without the flag before anything starts.
+  Each process in `server.json` now has `server_warmup`: "skipped with --skip-server-warmup" for
+  SGLang, "engine default" for vLLM.
+- The image smoke check has a new check, `correctness_flags`: the commands built from the image's
+  copy of `engine_server.py` must carry the engine's correctness flags.
+- `bench/mock_server.py` can act like SGLang: `--self-warmup` (and `self_warmup=True`) sends itself
+  one request at start and answers `/v1/models` once that request has its number, so it takes any
+  cold fault of the process; `--skip-server-warmup` turns that off. `wait_for_warmup` waits for it.
+- Not checked: whether vLLM sends itself an HTTP request after `/v1/models` answers (vLLM was not
+  read for this). Not tested: that the installed SGLang accepts the flag on a GPU container; a wrong
+  flag would stop the engine before any request, and the runner would report an engine error.
+- No SGLang correctness request was pushed: it waits for its image smoke check, which waits for the
+  secrets.
+
+**Tests**
+
+- New `tests/test_sglang_warmup.py`, 17 tests, written first and seen failing (15 failed, 2 passed:
+  the 2 guard behaviour that already held, that the performance commands keep the warm-up and that a
+  plain mock sends none). They cover: the SGLang correctness command in both modes, the vLLM command
+  unchanged, the performance commands, the recorded choice, the correctness app using the new command
+  twice; the mock's warm-up (served before `/v1/models` answers, skipped with the flag, absent by
+  default, and taking the cold fault); the runner refusing an SGLang command without the flag; the
+  choice in each process's details; a warm-up left on hiding a cold fault (the cold record says
+  "match"); with the warm-up skipped, the cold fault found at position 5 in both processes and
+  `server.json` recording the flag; a clean run passing; the image check of SGLang 1.0.0.
+- `tests/test_correctness_run.py`: the exact details of a vLLM process now include `server_warmup`.
+- Two lines were broken on purpose (the SGLang flag left out of `CORRECTNESS_FLAGS`: 6 tests failed;
+  the mock ignoring `--skip-server-warmup`: 3 tests failed). Both were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 897 passed.
+- `uv run --python 3.13 pytest -q`: 897 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 49 files already formatted.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 24: bootstrap core (`bench/bootstrap.py`). The day's request is a new smoke request if the
+  secrets are still wrong.
 
 **Armaan must do**
 
