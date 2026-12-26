@@ -1,0 +1,5 @@
+{
+  "kind": "smoke",
+  "question": "Have the Modal secrets been replaced with a real token, and do the images build and pass their CPU checks, with no GPU?",
+  "limit_minutes": 30
+}
