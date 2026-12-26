@@ -469,7 +469,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 
 ### Part E: confidence intervals (goal 1)
 
-- [ ] **24. Bootstrap core.** `bench/bootstrap.py`: percentile bootstrap interval for a statistic,
+- [x] **24. Bootstrap core.** Done Dec 26, 2026 (the day's request was a smoke request, refused at
+  the token check, see the Dec 26 edit). `bench/bootstrap.py`: percentile bootstrap interval for a statistic,
   with a seed so the same input gives the same interval. Test: constant sample gives zero width,
   same seed repeats, interval contains the sample statistic, a wider sample gives a wider
   interval, too few values is an error and not an interval.
@@ -879,3 +880,16 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   before any request, and the runner reports that as an engine error. No slice was added or removed,
   so the end date stays Jan 8, 2027. The Dec 25 smoke request was refused at the token check, for
   the eighteenth time.
+- **Dec 26, 2026 (slice 24).** Slice 24's code is in: `bench/bootstrap.py`, standard library only.
+  Choices made in 24: (1) The interval ends are taken by nearest rank on the sorted resample
+  statistics (the q quantile of B values is the ceil(q * B)th), the same family of rule as
+  `internal/stats`, with the quantiles worked out as exact fractions of the decimal form of the
+  level, so 0.95 gives ranks 50 and 1950 of 2000 and float rounding never moves a rank. (2) The input
+  is sorted before resampling, so the interval does not depend on the order the runs were read in.
+  (3) Defaults: level 0.95, 2000 resamples, seed 0; at least 3 values and at least 100 resamples, and
+  anything less is an error, never an interval. 3 is the floor because the repeats plan has 5 passes
+  per cell and slice 28 may have to work with the passes that exist. (4) The statistic is any function
+  of a list (mean by default); slice 26 passes the nearest rank percentile. (5) A test pins one
+  interval to its exact values, checked by a separate script, so a change of method is seen. The Dec
+  26 smoke request was refused at the token check, for the nineteenth time. No slice was added or
+  removed, so the end date stays Jan 8, 2027.

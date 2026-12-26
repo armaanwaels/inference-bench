@@ -4,6 +4,15 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 26, 2026. STILL NEEDED (nineteenth refusal): the Modal secrets are still not Modal tokens.**
+  The Dec 26 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 25
+  (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
+  Nothing was launched, no ledger row was written, total still 0.2222 dollars. No GPU result file
+  exists yet for this project. The plan still ends Jan 8, 2027. The 17 planned requests no longer fit
+  before slice 36 (Jan 7); slice 36 will work on what has arrived, or the end date moves (the window
+  closes Jan 25, 2027). Upstream rule (Dec 17): `UPSTREAM.md` still has reproduction steps but no
+  reproduction that was run. The exact commands for the fix are entry 1 in `RUN_THESE.md`.
+
 - **Dec 25, 2026. STILL NEEDED (eighteenth refusal): the Modal secrets are still not Modal tokens.**
   The Dec 25 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 24
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -2415,6 +2424,74 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 
 - Slice 24: bootstrap core (`bench/bootstrap.py`). The day's request is a new smoke request if the
   secrets are still wrong.
+
+**Armaan must do**
+
+- Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it.
+
+## Dec 26, 2026: slice 24 (bootstrap core)
+
+**Actions result of the last push**
+
+- Run 51864456637, workflow `test`, on `autopilot` at cfafa68 (Dec 25 log): concluded success.
+- Run 51864456650, workflow `loadgen-mock`, on `autopilot` at cfafa68: concluded success.
+- The Dec 25 `gpu-run` run 51863471161 was read and logged on Dec 25.
+
+**Today's request: smoke, refused at the token check (pushed first, before the slice)**
+
+- The run started at 23:19 UTC, so the request went first to land inside the UTC day. The suite
+  passed on cfafa68 plus the request file (898 passed, Python 3.11), and the local budget check said
+  go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-26-smoke.json` (kind `smoke`, limit 30 minutes) in commit 9bbda88 at
+  23:21 UTC.
+- Run 52024162005, workflow `gpu-run`, on 9bbda88: concluded failure, as expected for a refusal.
+  The driver refused at the token check at 23:21:53 UTC: "MODAL_TOKEN_ID does not start with ak-"
+  and "MODAL_TOKEN_SECRET does not start with as-". `modal` was never called.
+- The commit step pushed 16b4668 with `results/runs/2026-12-26-smoke.json` only. No ledger row;
+  `results/SPEND.md` still has one row and a total of 0.2222 dollars.
+- `test` and `loadgen-mock` on 9bbda88: concluded success (runs 52024162020 and 52024162040).
+
+**Slice 24 done (code)**
+
+- New `bench/bootstrap.py`, standard library only: `interval(sample, statistic=fmean, *, level,
+  resamples, seed)` returns an `Interval` (estimate, low, high, level, n, resamples, seed, statistic
+  name, method). `nearest_rank(sorted_values, q)` is the quantile rule.
+- Method: sort the input, draw `resamples` samples of the same size with `Random(seed).randrange(n)`,
+  sort the statistics of the resamples, take the ends by nearest rank at (1 - level) / 2 and
+  (1 + level) / 2, worked out as exact fractions. The estimate is the statistic of the input.
+- Defaults: level 0.95, 2000 resamples, seed 0. Refused with `BootstrapError`: fewer than 3 values,
+  a value that is not a finite number (NaN, infinity, a string, None, a bool), a level outside
+  (0, 1), fewer than 100 resamples or a non-integer count, a non-integer seed, a statistic that gives
+  no finite number. The choices are in PLAN.md, Dec 26 edit.
+- No result file was read or written. No number in any report changed.
+
+**Tests**
+
+- New `tests/test_bootstrap.py`, 45 tests, written first and seen failing (the module did not exist:
+  collection error). They cover: a constant sample gives zero width; the same seed gives the same
+  interval; another seed gives another interval with the same estimate; the order of the sample does
+  not matter; one pinned interval; the interval contains the sample mean on 4 fixtures and 3 seeds;
+  a sample 3 times wider gives an interval exactly 3 times wider with the same seed; level 0.99 is
+  wider than 0.90; the median as statistic; the recorded fields and defaults; the input is not
+  changed; too few values, bad values, bad levels, too few resamples, a bad seed and a bad statistic
+  are errors; the nearest rank rule on a known list.
+- The pinned values were produced by the module under Python 3.11 and 3.13 (the same on both) and
+  checked by a separate script with no import of the module (ranks 25 and 975 of 1000).
+- Two lines were broken on purpose (the input not sorted: 2 tests failed; the quantiles as floats
+  instead of exact fractions: the pinned test failed, rank 26 instead of 25). Both were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 943 passed.
+- `uv run --python 3.13 pytest -q`: 943 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 51 files already formatted.
+- `go test ./...` in the cloud run: could not run, see the Nov 26 notice. No Go code changed. CI
+  covers it; the next run reads the `test` and `loadgen-mock` results on this push.
+
+**Next slice**
+
+- Slice 25: run sets (`bench/runs.py`). The day's request is a new smoke request if the secrets are
+  still wrong.
 
 **Armaan must do**
 
