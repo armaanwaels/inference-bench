@@ -474,7 +474,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   with a seed so the same input gives the same interval. Test: constant sample gives zero width,
   same seed repeats, interval contains the sample statistic, a wider sample gives a wider
   interval, too few values is an error and not an interval.
-- [ ] **25. Run sets.** `bench/runs.py` reads `results/repeats/rNN/` (summary plus per-request
+- [x] **25. Run sets.** Done Dec 27, 2026 (the day's request was a smoke request, refused at the
+  token check, see the Dec 27 edit). `bench/runs.py` reads `results/repeats/rNN/` (summary plus per-request
   records), groups by cell, and refuses to mix runs that differ in model, dtype, GPU, engine
   version, flags or `max_tokens`. Missing cells are listed. Test: synthetic fixture run sets under
   `tests/`, then one check that the committed repeats load.
@@ -893,3 +894,20 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   interval to its exact values, checked by a separate script, so a change of method is seen. The Dec
   26 smoke request was refused at the token check, for the nineteenth time. No slice was added or
   removed, so the end date stays Jan 8, 2027.
+- **Dec 27, 2026 (slice 25).** Slice 25's code is in: `bench/runs.py`, standard library only.
+  Choices made in 25, all of them strict: (1) The setup fields compared are the plan's six (model,
+  dtype, GPU, engine version, server flags, max_tokens) plus the model revision from `environment`,
+  since the same model name with other weights is not the same run. Within a cell every field must
+  agree across passes; across the whole set model, model revision, dtype, GPU and max_tokens must
+  agree, and each engine has one engine version. Commit and timestamp may differ. (2) Per-request
+  records are required: a summary without its `.jsonl` is an error, because slice 26 resamples
+  requests. The record count and the failed count must equal the summary's `requests` and `errors`.
+  (3) Under the root only `r01` to `r99` directories are allowed, and in a pass only cell files and
+  `coldstart-*.json`; anything else is an error, so a half-pulled or mixed directory is never read
+  as a run set. A pass with no cell files is an error. (4) Cells a pass lacks are not an error: they
+  are listed per pass, and `complete_cells()` gives the cells every pass has, so slice 28 can work
+  with the passes that exist. (5) `python bench/runs.py [root]` prints the run set and exits 2 on bad
+  input. The check that the committed repeats load skips while `results/repeats/` does not exist;
+  it runs as soon as a repeats request has committed files. The Dec 27 smoke request was refused at
+  the token check, for the twentieth time. No slice was added or removed, so the end date stays Jan
+  8, 2027.
