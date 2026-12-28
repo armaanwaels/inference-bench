@@ -45,7 +45,10 @@ Each entry has:
   commits `results/runs/<date>-smoke.json` with outcome `success` and a new row in
   `results/SPEND.md`.
 - **Then**: nothing to commit.
-- **Status**: open.
+- **Status**: done. The Dec 28, 2026 smoke request reached Modal and succeeded. Commit ca6b322 added
+  `results/runs/2026-12-28-smoke.json` and the ledger row.
+
+Nothing is open.
 
 ## What could land here
 

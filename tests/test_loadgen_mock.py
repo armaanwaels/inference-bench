@@ -24,6 +24,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bench"))
 
+import metrics  # noqa: E402
 import mock_server  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "loadgen-mock.yml"
@@ -132,6 +133,10 @@ def test_clean_run_against_the_mock(loadgen, tmp_path, concurrency):
         assert 0 <= r["ttft_ms"] <= r["latency_ms"]
     mean_prompt = sum(r["prompt_tokens"] for r in records) / REQUESTS
     assert summary["mean_prompt_tokens"] == pytest.approx(mean_prompt)
+    # bench/metrics.py computes the same percentiles from the records as the Go code did, exactly.
+    for key in ("ttft_ms", "latency_ms"):
+        for p in metrics.PERCENTILES:
+            assert metrics.percentile([r[key] for r in records], p) == summary[key][f"p{p}"]
 
 
 def test_prefix_caching_off_is_written_with_its_own_name(loadgen, tmp_path):

@@ -4,6 +4,18 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 28, 2026. SOLVED: the Modal secrets work.** The Dec 28 smoke request succeeded: the three
+  images build and pass their CPU checks, at a measured 0.83 minutes and 0.0062 dollars. The ledger
+  total is 0.2284 dollars. Every "STILL NEEDED" notice below is closed, and nothing is open in
+  `RUN_THESE.md`. No GPU has been used yet and no benchmark or correctness number exists yet. The
+  first GPU request (one repeated pass) is due Dec 29. The 17 planned requests go out one a day, so the
+  plan now ends Jan 15, 2027, not Jan 8 (the window closes Jan 25).
+- **Dec 28, 2026. Still true: no upstream reproduction has been run.** `UPSTREAM.md` has steps for
+  three vLLM issues, none of them run by this project. The first can run about Jan 1, 2027 (vLLM
+  40896). The Dec 17 decision is still Armaan's.
+- **Dec 28, 2026. Go tests ran in the cloud run**, with Go 1.27.5. The Nov 26 notice about Go below no
+  longer holds for this environment.
+
 - **Dec 27, 2026. STILL NEEDED (twentieth refusal): the Modal secrets are still not Modal tokens.**
   The Dec 27 smoke request was refused at 23:21 UTC for the same two reasons as on Dec 8 to Dec 26
   (`MODAL_TOKEN_ID` does not start with `ak-`, `MODAL_TOKEN_SECRET` does not start with `as-`).
@@ -2578,6 +2590,73 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 **Armaan must do**
 
 - Replace both Modal secrets: entry 1 in `RUN_THESE.md`. It is the one thing blocking every GPU run.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
+  read the issue trackers. Slice 27 needs it.
+
+## Dec 28, 2026: slice 26 (intervals for request metrics)
+
+**Actions result of the last push**
+
+- Run 52188059475, workflow `test`, on `autopilot` at b36800c (Dec 27 log): concluded success.
+- Run 52188059497, workflow `loadgen-mock`, on `autopilot` at b36800c: concluded success.
+- The Dec 27 `gpu-run` run 52187371170 was read and logged on Dec 27.
+
+**Today's request: smoke, succeeded (pushed first, before the slice)**
+
+- The suite passed on b36800c plus the request file (997 passed, 1 skipped, Python 3.11), and the
+  local budget check said go: estimate and worst case 0.2222 dollars, ledger total 0.2222 dollars.
+- Pushed `runs/requests/2026-12-28-smoke.json` (kind `smoke`, limit 30 minutes, no GPU) in commit
+  8c0979b.
+- Run 52407370796, workflow `gpu-run`, on 8c0979b: concluded success. The token check passed for the
+  first time. `modal run bench/modal_app.py::smoke` ran from 23:21:32 to 23:22:21 UTC and returned 0.
+  The checks for `cpu`, `vllm` and `sglang` all say ok: `matrix.py` imports in each image, and in the
+  two engine images the load generator runs, the server command builds and the engine imports.
+- The commit step pushed ca6b322 with the run record and a ledger row: 0.83 minutes, 0.0062 dollars,
+  total 0.2284 dollars.
+- What this does not show: that an engine starts on an L4. The first repeated pass will.
+- `test` and `loadgen-mock` on 8c0979b: concluded success (runs 52407370784 and 52407370863).
+
+**Slice 26 done (code)**
+
+- New `bench/metrics.py`, standard library only. `cell_intervals(cell_runs)` takes the runs of one cell
+  from `runs.load_run_set` and returns the throughput interval (over runs) and the p50, p95 and p99
+  intervals of TTFT and latency (runs drawn first, then requests inside each run), with the number of
+  runs, good requests and failed requests they came from.
+- `bench/bootstrap.py` gained `nested_intervals`. The code it shares with `interval` moved into small
+  helpers. `interval` gives the same results as before; its pinned test did not change.
+- Refused: no runs, runs of two cells, fewer than 3 runs, a run where every request failed, and a
+  summary whose percentiles are not the ones its records give.
+- The choices are in PLAN.md, Dec 28 edit. No report calls this yet (slice 28), and no result number
+  changed.
+
+**Tests**
+
+- New `tests/test_metrics.py`, 42 tests, written first and seen failing (the module did not
+  exist: collection error). The percentile table is copied from `internal/stats/stats_test.go`, and a
+  test fails if the two tables drift apart. One nested interval is compared with the same method
+  written out separately in the test.
+- `tests/test_loadgen_mock.py`: the clean run now also checks that the percentiles from the records
+  equal the ones the Go program wrote, exactly.
+- Five lines were broken on purpose, one at a time: not drawing runs, not drawing requests, not
+  sorting the input, counting failed requests, and another rounding order in the percentile. Each made
+  at least one test fail. All were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 1039 passed, 1 skipped (the committed
+  repeats, which do not exist yet).
+- `uv run --python 3.13 pytest -q`: 1039 passed, 1 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 55 files already formatted.
+- `go vet ./...`, `gofmt` and `go test ./...` ran in the cloud run with Go 1.27.5: all passed (18
+  tests). No Go code changed.
+
+**Next slice**
+
+- Slice 27: Scout 5, or the entry point of the vLLM 40896 request if the issue pages still cannot be
+  fetched. It is due by Jan 1. The day's request is repeats r01, the first one on a GPU: 21 cells, one
+  pass, estimated at 26.3 minutes and 0.55 dollars.
+
+**Armaan must do**
+
+- Nothing for the GPU runs.
 - Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
   read the issue trackers. Slice 27 needs it.

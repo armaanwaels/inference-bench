@@ -10,8 +10,9 @@ One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in
 (13a and 13b), slice 18 on Dec 14 (18a and 18b), slice 22 on Dec 19 (22a and 22b), and slice 22b
 on Dec 20 (22b and 22c), and slice 22c on Dec 21 (22c and 22d). No run happened on Dec 22, so slice
 22d was done on Dec 23. Slice 23 was split on Dec 24 (23a and 23b). From slice 24 on, slice N lands on
-Nov 26 plus N + 6 days, and slice 37 lands on Jan 8, 2027, inside the allowed window (not before Dec
-16, 2026, not after Jan 25, 2027). Every lost day moves the end date by one day.
+Nov 26 plus N + 6 days, so slice 37 lands on Jan 8, 2027. Slice 38 was added on Dec 28 and waits for
+the last GPU request: Jan 15, 2027, inside the allowed window (not before Dec 16, 2026, not after
+Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
 
@@ -138,6 +139,26 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | vLLM 40896, cold and warm | 27 | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
 | candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
 
+**Order of the 17 requests, set on Dec 28, 2026, when the first smoke request succeeded.** One a
+day. This order replaces the "pushed with slice" column above and the request named in a slice
+title. A request that fails or is not sound is fixed first, and everything after it moves.
+
+| Date | Request |
+|---|---|
+| Dec 29 | repeats r01 |
+| Dec 30 | image smoke, vLLM 0.35.0 |
+| Dec 31 | correctness, vLLM 0.35.0 |
+| Jan 1 | vLLM 40896, cold and warm (its entry point must be written by then, see slice 27) |
+| Jan 2, 3 | repeats r02, r03 |
+| Jan 4, 5, 6 | candidate c01, c02, c03 (after slice 29) |
+| Jan 7, 8 | repeats r04, r05 |
+| Jan 9, 10 | image smoke, then correctness, vLLM 0.20.2 |
+| Jan 11, 12 | image smoke, then correctness, SGLang 1.0.0 |
+| Jan 13, 14 | image smoke, then correctness, SGLang 0.5.2 |
+
+Three baseline passes, three candidate passes and one correctness result are in by slice 36 (Jan 7),
+which is the least the gate needs. Slice 38 repeats the reports with everything.
+
 One pass per request keeps every request well under the 60 minute cap. If a correctness request
 cannot hold two engine versions under the cap, it is split in two, on two days, and the current
 release goes first. Planned total: under 10 dollars. A reproduction of an upstream issue may add one or two small
@@ -180,6 +201,10 @@ section "Engine versions and their deterministic modes".
   Armaan's decision and is not part of this plan.
 
 ## Go in the cloud run
+
+**Update, Dec 28, 2026:** Go 1.27.5 was in the cloud run that day, and `go vet`, `gofmt` and
+`go test ./...` ran there and passed. Each run now tries them, and falls back to the CI result when
+Go is too old. The rest of this section is how it stood on Nov 26.
 
 `go.mod` asks for Go 1.27.1. The cloud run has Go 1.24.7, and the download of 1.27.1 is refused by
 the session's network policy (host `proxy.golang.org`). So `go test ./...` cannot run in the cloud
@@ -479,7 +504,8 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   records), groups by cell, and refuses to mix runs that differ in model, dtype, GPU, engine
   version, flags or `max_tokens`. Missing cells are listed. Test: synthetic fixture run sets under
   `tests/`, then one check that the committed repeats load.
-- [ ] **26. Intervals for request metrics.** Throughput: interval over runs. TTFT and latency
+- [x] **26. Intervals for request metrics.** Done Dec 28, 2026 (the day's request was a smoke
+  request, the first one to succeed, see the Dec 28 edit). `bench/metrics.py`. Throughput: interval over runs. TTFT and latency
   percentiles: resample runs, then requests inside each run. The percentile is nearest rank, the
   same rule as `internal/stats`. Test: a shared table of inputs and expected percentiles copied
   from the Go tests, and interval properties on fixtures.
@@ -530,6 +556,10 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   workflow and its budget rules, the correctness suite, repeats and the gate. Numbers only from
   committed result files. Old numbers keep the caveat. `RUN_THESE.md` and `results/SPEND.md`
   reviewed top to bottom. LOG.md gets a closing summary with the total spend.
+- [ ] **38. Final numbers.** Added Dec 28, 2026. After the last GPU request: regenerate the report,
+  the chart, the gate report and the README tables from every committed result file, and update the
+  closing summary. No new code. Between slice 37 and this one a run only pushes the day's request,
+  reads the last one and logs both.
 
 ## What Armaan must do
 
@@ -911,3 +941,18 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   it runs as soon as a repeats request has committed files. The Dec 27 smoke request was refused at
   the token check, for the twentieth time. No slice was added or removed, so the end date stays Jan
   8, 2027.
+- **Dec 28, 2026 (slice 26).** Slice 26's code is in: `bench/metrics.py`, and `nested_intervals` in
+  `bench/bootstrap.py`, standard library only. Choices made in 26: (1) The TTFT and latency estimate
+  is the percentile of the requests of all runs together, not the mean of the per-run percentiles.
+  With 8 requests in a concurrency 1 cell, the p95 and p99 of one run are simply its slowest request.
+  (2) The interval draws runs, then requests inside each drawn run. The three percentiles of a metric
+  share the same draws, so p50 is never above p95 or p95 above p99. (3) `percentile` uses the same
+  float product as the Go code. For p50, p95 and p99 it equals the exact rule for every count up to
+  20000. (4) A summary whose p50, p95 or p99 is not what its own records give is an error. (5) Failed
+  requests are left out and counted. (6) With 3 runs, the throughput interval at level 0.95 always
+  goes from the slowest to the fastest run, because one resample in 27 draws only the slowest. Slice
+  28 must say how many runs an interval came from. (7) An interval end is always a request that
+  happened, so the upper end of p99 cannot show how much slower a rare request could be.
+  The Modal secrets work: the Dec 28 smoke request succeeded. The 17 planned GPU requests now have an
+  order and dates (section "GPU runs"), and slice 38 was added for the ones that arrive after slice
+  37, so the end date moves from Jan 8 to Jan 15, 2027.
