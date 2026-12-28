@@ -12,3 +12,4 @@ The project limit is 100 US dollars in total.
 | Date (UTC) | Request | Outcome | GPU | Limit min | Measured min | Charged min | USD per second | Cost USD | Total USD |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-07 | 2026-12-07-smoke | failed | none | 30.00 | 0.02 | 30.00 | 0.00012344 | 0.2222 | 0.2222 |
+| 2026-12-28 | 2026-12-28-smoke | success | none | 30.00 | 0.83 | 0.83 | 0.00012344 | 0.0062 | 0.2284 |
