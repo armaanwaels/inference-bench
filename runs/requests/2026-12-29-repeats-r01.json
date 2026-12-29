@@ -1,0 +1,7 @@
+{
+  "kind": "repeats",
+  "question": "Does one repeated pass of the 21 cells work end to end on one L4, and does it load as pass r01 of the baseline run set?",
+  "limit_minutes": 55,
+  "selection": {"engines": ["vllm", "sglang"], "cache": ["on", "off"], "concurrency": [1, 8, 32]},
+  "repeats": 1
+}
