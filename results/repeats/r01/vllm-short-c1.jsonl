@@ -1,0 +1,8 @@
+{"index":0,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":74.192,"latency_ms":7253.444,"prompt_tokens":139,"completion_tokens":128}
+{"index":1,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":70.418,"latency_ms":7251.812,"prompt_tokens":139,"completion_tokens":128}
+{"index":2,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":79.311,"latency_ms":7253.924,"prompt_tokens":139,"completion_tokens":128}
+{"index":3,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":71.681,"latency_ms":7250.683,"prompt_tokens":139,"completion_tokens":128}
+{"index":4,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":77.289,"latency_ms":7257.682,"prompt_tokens":139,"completion_tokens":128}
+{"index":5,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":79.092,"latency_ms":7258.267,"prompt_tokens":139,"completion_tokens":128}
+{"index":6,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":77.803,"latency_ms":7256.902,"prompt_tokens":139,"completion_tokens":128}
+{"index":7,"engine":"vllm","bucket":"short","concurrency":1,"ttft_ms":79.045,"latency_ms":7258.131,"prompt_tokens":139,"completion_tokens":128}
