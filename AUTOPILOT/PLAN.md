@@ -9,8 +9,8 @@ end.
 One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in two on Dec 8
 (13a and 13b), slice 18 on Dec 14 (18a and 18b), slice 22 on Dec 19 (22a and 22b), and slice 22b
 on Dec 20 (22b and 22c), and slice 22c on Dec 21 (22c and 22d). No run happened on Dec 22, so slice
-22d was done on Dec 23. Slice 23 was split on Dec 24 (23a and 23b). From slice 24 on, slice N lands on
-Nov 26 plus N + 6 days, so slice 37 lands on Jan 8, 2027. Slice 38 was added on Dec 28 and waits for
+22d was done on Dec 23. Slice 23 was split on Dec 24 (23a and 23b). Slice 27 was split on Dec 29 (27a and
+27b). From slice 28 on, slice N lands on Nov 26 plus N + 7 days, so slice 37 lands on Jan 9, 2027. Slice 38 was added on Dec 28 and waits for
 the last GPU request: Jan 15, 2027, inside the allowed window (not before Dec 16, 2026, not after
 Jan 25, 2027). Every lost day moves the end date by one day.
 
@@ -136,7 +136,7 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | correctness, SGLang 1.0.0 | day after its image smoke succeeds | The same for SGLang in default and deterministic mode on the current release | 36 GPU minutes, 0.75 dollars |
 | image smoke, SGLang 0.5.2 | day after | The same check for the SGLang pin's correctness image | no GPU, at most 0.22 dollars |
 | correctness, SGLang 0.5.2 | day after its image smoke succeeds | Default mode on the pin (one request is one engine version, see the Dec 21 edit) | 12 GPU minutes, 0.25 dollars |
-| vLLM 40896, cold and warm | 27 | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
+| vLLM 40896, cold and warm | 27b | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
 | candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
 
 **Order of the 17 requests, set on Dec 28, 2026, when the first smoke request succeeded.** One a
@@ -148,7 +148,7 @@ title. A request that fails or is not sound is fixed first, and everything after
 | Dec 29 | repeats r01 |
 | Dec 30 | image smoke, vLLM 0.35.0 |
 | Dec 31 | correctness, vLLM 0.35.0 |
-| Jan 1 | vLLM 40896, cold and warm (its entry point must be written by then, see slice 27) |
+| Jan 1 | vLLM 40896, cold and warm (its entry point must be written by then, see slice 27b) |
 | Jan 2, 3 | repeats r02, r03 |
 | Jan 4, 5, 6 | candidate c01, c02, c03 (after slice 29) |
 | Jan 7, 8 | repeats r04, r05 |
@@ -156,7 +156,7 @@ title. A request that fails or is not sound is fixed first, and everything after
 | Jan 11, 12 | image smoke, then correctness, SGLang 1.0.0 |
 | Jan 13, 14 | image smoke, then correctness, SGLang 0.5.2 |
 
-Three baseline passes, three candidate passes and one correctness result are in by slice 36 (Jan 7),
+Three baseline passes, three candidate passes and one correctness result are in by slice 36 (Jan 8),
 which is the least the gate needs. Slice 38 repeats the reports with everything.
 
 One pass per request keeps every request well under the 60 minute cap. If a correctness request
@@ -509,11 +509,18 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   percentiles: resample runs, then requests inside each run. The percentile is nearest rank, the
   same rule as `internal/stats`. Test: a shared table of inputs and expected percentiles copied
   from the Go tests, and interval properties on fixtures.
-- [ ] **27. Scout 5.** Read recent merged pull requests in the area of the best candidate, to
-  learn what tests and benchmarks maintainers asked for. Note this for Armaan's patch. If the pages
-  still cannot be fetched, use the day for the entry point of the 40896 request: the cold and warm
-  commands in `UPSTREAM.md` ("Status on Dec 18, 2026"), three arms, pushed once the vLLM correctness
-  requests were sound.
+- [x] **27a. Cold and warm runner.** Done Dec 29, 2026 (request: repeats r01). Split from slice 27
+  under rule 9. The issue pages could not be fetched again, so slice 27 became the entry point of the
+  40896 request, as this plan said it would. `bench/cold_warm.py`: three arms (`cache-on`,
+  `cache-off`, `batch-invariant`), each one fresh server that gets the prompt set twice, with the
+  vLLM cache counters read before, between and after. Test: the mock's cold fault, a logprob-only
+  difference, failed requests, the counters, an engine that dies. The part of Scout 5 that needs no
+  issue page was done from the released source of vLLM 0.36.0 (`UPSTREAM.md`, Dec 29).
+- [ ] **27b. The 40896 request kind.** Due Dec 30, so that the request can go out on Jan 1. An entry
+  point in `modal_correctness.py` that runs the arms on the vLLM 0.35.0 image one after another (an
+  arm that stops does not stop the next), `cold_warm.py` in the image files, results pulled to
+  `results/cold_warm/<engine>-<version>-<arm>/`, a request kind `cold_warm` with its estimate in
+  `matrix.py`, and the same image smoke rule as a correctness request. Test: as in slices 22b and 22c.
 - [ ] **28. Report with intervals.** `report.py` adds a table with intervals when a run set
   exists, and error bars on the chart. The single-run table stays and is labelled one run per
   cell. With no run set the output is unchanged. Test: fixtures; the existing report tests still
@@ -956,3 +963,17 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   The Modal secrets work: the Dec 28 smoke request succeeded. The 17 planned GPU requests now have an
   order and dates (section "GPU runs"), and slice 38 was added for the ones that arrive after slice
   37, so the end date moves from Jan 8 to Jan 15, 2027.
+- **Dec 29, 2026 (slice 27a).** Slice 27 held the runner, the Modal entry point, the request kind and
+  the budget check, so it was split. Choices made in 27a: (1) The runner sends nothing before the
+  first pass, not even the cold record of the correctness suite, because that request would warm the
+  cache. (2) The answer has four values: exact, logprobs differ, tokens differ, unknown. The thread
+  of 40896 reports equal tokens with other logprobs, and the comparison's own verdict looks at tokens
+  only. (3) An arm answers nothing unless the hit counter shows the cache did what the arm says. A
+  counter that cannot be read gives null, never zero. (4) vLLM answers a request before it updates
+  its counters (read in 0.35.0), so each reading waits 2 seconds. (5) The cache flag is always named
+  in the command, also when it is the default. (6) Results go to `results/cold_warm/`, not
+  `results/correctness/`, so the correctness report never reads them as cells.
+  Slices 28 to 37 move one day, to Dec 31 to Jan 9. The dates of the requests and of slice 38
+  (Jan 15) do not move. vllm 0.36.0 (Dec 25) and sglang 1.0.1 (Dec 19) are out. The correctness cells
+  stay on 0.35.0 and 1.0.0, whose images this plan already describes; no engine has run yet, and
+  every report names the version that ran.

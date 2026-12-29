@@ -7,6 +7,43 @@ chooses the issue, writes the patch and submits it himself.
 **Dec 17, 2026 rule:** from that date, if this file has no issue with a reproduction, the top of
 `LOG.md` says so.
 
+## Status on Dec 29, 2026 (slice 27a, part of Scout 5)
+
+**The issue pages could not be read again.** Three were asked for (vLLM 40896, 58899, 27433), and
+each fetch needed an approval that nobody was there to give. This was not worked around. The thread
+status of every candidate is still the one seen on **Dec 4, 2026**, now 25 days old. So the question
+of this slice, what maintainers asked for in recent merged pull requests, is open and moves to
+slice 33.
+
+**What was checked instead: the released source of vLLM 0.36.0** (PyPI, uploaded Dec 25, 2026), next
+to 0.35.0. Read, not run.
+
+1. **40896 is now partly covered upstream, for one model family.**
+   `tests/v1/determinism/test_batch_invariance.py` has a new test,
+   `test_gdn_prefill_split_or_resumed_from_a_hit`. Its `hit` case sends one prompt twice with prefix
+   caching on, asserts that the second answer has `num_cached_tokens`, and asserts equal tokens and
+   equal logprobs. It is skipped unless `IS_GDN_MODEL`, which `utils.py` sets only when
+   `VLLM_TEST_MODEL` names a model with a `linear_attention` layer type. It is the only test in that
+   folder that mentions `num_cached_tokens`. Other test folders were not checked one by one.
+2. **What this means for the contribution** (inference). A cold and warm test for the default test
+   model, which has no such layers, was not found in 0.36.0, so the idea still stands. It is
+   smaller now: the pattern exists, and `LLM_with_max_seqs` takes `enable_prefix_caching` since this
+   release. It also means maintainers accept this kind of test. Someone may already be extending
+   it, so the check for open pull requests matters more than before.
+3. **0.36.0 changed how logprobs are computed in batch invariant mode.** Its docs page
+   (`docs/features/batch_invariance.md`) says vLLM now "Computes every returned logprob (sampled,
+   top-k and prompt) from contiguous FP32 logits". A logprob gap measured on 0.35.0 may not be there
+   on 0.36.0. The planned request runs 0.35.0. Before anything is posted upstream, the result has to
+   be repeated on the newest release.
+4. **For 27433 and 71487 nothing changed on the L4.** The `"ada"` table of tuned matmul shapes has the
+   same 5 shapes as in 0.35.0. `Qwen2ForCausalLM` still maps to the Transformers backend. The new
+   docs list adds Qwen3.5, Qwen3.6 and Phi-4-mini as validated, so check that list before choosing a
+   model.
+
+**The two best candidates are unchanged**: vLLM 40896 first, vLLM 27433 (model coverage) second.
+`bench/cold_warm.py` now runs the three arms of the 40896 commands below. The request goes out
+about Jan 1, 2027.
+
 ## Status on Dec 18, 2026 (slice 21, Scout 4)
 
 **The issue pages could not be read again.** Eight pages were asked for (vLLM 40896, 58899, 27433,

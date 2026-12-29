@@ -4,6 +4,11 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 29, 2026. The first GPU request is out** (repeats r01, one pass of the 21 cells). It was still
+  running when this entry was written, so there is no result and no number yet. The Dec 30 run reads it.
+- **Dec 29, 2026. Still true: no upstream reproduction has been run.** The first is planned for Jan 1,
+  2027 (vLLM 40896). vLLM 0.36.0 (Dec 25) now has a cold and warm cache test for one model family, so
+  the best candidate is a smaller contribution than before. See `UPSTREAM.md`, "Status on Dec 29".
 - **Dec 28, 2026. SOLVED: the Modal secrets work.** The Dec 28 smoke request succeeded: the three
   images build and pass their CPU checks, at a measured 0.83 minutes and 0.0062 dollars. The ledger
   total is 0.2284 dollars. Every "STILL NEEDED" notice below is closed, and nothing is open in
@@ -2660,3 +2665,66 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 - Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
 - Optional: allow web page fetches from github.com for this scheduled task, so the scout slices can
   read the issue trackers. Slice 27 needs it.
+
+## Dec 29, 2026: slice 27a (cold and warm runner) and the first GPU request
+
+**Actions result of the last push**
+
+- Run 52408343137, workflow `test`, on `autopilot` at 8f8ec55 (Dec 28 log): concluded success.
+- Run 52408343142, workflow `loadgen-mock`, on `autopilot` at 8f8ec55: concluded success.
+- The Dec 28 `gpu-run` run 52407370796 was read and logged on Dec 28.
+
+**Today's request: repeats r01, running (pushed first, before the slice)**
+
+- The suite passed on 8f8ec55 plus the request file (1040 passed, 1 skipped, Python 3.11), and the
+  local budget check said go: estimate 26.35 minutes and 0.5461 dollars, worst case 1.1400 dollars,
+  ledger total 0.2284 dollars.
+- Pushed `runs/requests/2026-12-29-repeats-r01.json` (kind `repeats`, 21 cells, one pass, one L4,
+  limit 55 minutes) in commit 7368896 at 23:27 UTC.
+- Run 52636789664, workflow `gpu-run`, on 7368896: at 23:33 UTC the driver step was running, so the
+  token and budget checks had not refused it. No result was seen.
+- The Modal pricing page could not be read today (the fetch needed an approval). The estimate uses
+  the prices in `bench/matrix.py`, last compared with that page on Nov 26, 2026.
+- `test` and `loadgen-mock` on 7368896: concluded success (runs 52636789657 and 52636789721).
+
+**Slice 27a done (code)**
+
+- The vLLM issue pages could not be fetched again, so slice 27 became the entry point of the 40896
+  request, as planned for that case. It was too big for one review and was split into 27a (the
+  runner, today) and 27b (the Modal entry point and the request kind, tomorrow).
+- New `bench/cold_warm.py`, standard library only. `run_arm` sends the prompt set twice to one fresh
+  server, reads the vLLM cache counters before, between and after, and writes `first.json`,
+  `second.json`, `server.json`, `cache.json` and `comparison.json`. The answer is exact, logprobs
+  differ, tokens differ or unknown, and it says separately whether the cache did what the arm says.
+- Nothing calls it on a GPU yet, and no result number changed. The choices are in PLAN.md, Dec 29 edit.
+- `UPSTREAM.md` has a new status section from the released source of vLLM 0.36.0.
+
+**Tests**
+
+- New `tests/test_cold_warm.py`, 34 tests, written first and seen failing (the module did not exist:
+  collection error). The mock has no prefix cache and no metrics page, so the counter readings in
+  the tests are written by hand, and the metrics text is a fixture written from the names in the
+  vLLM source, not copied from a real server. The first real run will show whether it matches.
+- Nine lines were broken on purpose, one at a time: the fresh server check, the hits of the second
+  pass, the logprob gap, the failed requests, the pause before a reading, a missing counter read as
+  zero, the named cache flag, a counter that went down, and an extra request before the first pass.
+  Each made at least one test fail. All were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 1074 passed, 1 skipped (the committed
+  repeats, which do not exist yet).
+- `uv run --python 3.13 pytest -q`: 1074 passed, 1 skipped.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 57 files already formatted.
+- `go vet ./...`, `gofmt` and `go test ./...` ran in the cloud run with Go 1.27.5: all passed. No Go
+  code changed.
+
+**Next slice**
+
+- Read the result of r01 first: does it load with `python bench/runs.py`, and does the ledger have its
+  row. If it failed, fixing the cause comes before any new request.
+- Slice 27b: the 40896 request kind. The day's request is the image smoke check of vLLM 0.35.0.
+
+**Armaan must do**
+
+- Nothing for the GPU runs.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com and modal.com for this scheduled task. Without it
+  the issue threads stay as seen on Dec 4 and the GPU price stays as read on Nov 26.
