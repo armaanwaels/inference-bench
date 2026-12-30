@@ -148,7 +148,7 @@ title. A request that fails or is not sound is fixed first, and everything after
 | Dec 29 | repeats r01 |
 | Dec 30 | image smoke, vLLM 0.35.0 |
 | Dec 31 | correctness, vLLM 0.35.0 |
-| Jan 1 | vLLM 40896, cold and warm (its entry point must be written by then, see slice 27b) |
+| Jan 1 | vLLM 40896, cold and warm (kind `cold_warm`, written in slice 27b) |
 | Jan 2, 3 | repeats r02, r03 |
 | Jan 4, 5, 6 | candidate c01, c02, c03 (after slice 29) |
 | Jan 7, 8 | repeats r04, r05 |
@@ -516,11 +516,11 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   vLLM cache counters read before, between and after. Test: the mock's cold fault, a logprob-only
   difference, failed requests, the counters, an engine that dies. The part of Scout 5 that needs no
   issue page was done from the released source of vLLM 0.36.0 (`UPSTREAM.md`, Dec 29).
-- [ ] **27b. The 40896 request kind.** Due Dec 30, so that the request can go out on Jan 1. An entry
-  point in `modal_correctness.py` that runs the arms on the vLLM 0.35.0 image one after another (an
-  arm that stops does not stop the next), `cold_warm.py` in the image files, results pulled to
-  `results/cold_warm/<engine>-<version>-<arm>/`, a request kind `cold_warm` with its estimate in
-  `matrix.py`, and the same image smoke rule as a correctness request. Test: as in slices 22b and 22c.
+- [x] **27b. The 40896 request kind.** Done Dec 30, 2026 (request: image smoke, vLLM 0.35.0). The
+  kind `cold_warm` in `gpu_request.py` and `gpu_run.py`, its arms and estimate in `matrix.py`, the
+  loop over the arms in `cold_warm.py`, and the entry point `cold_warm_vllm_0_35_0` in
+  `modal_correctness.py`. Finished arms are pulled to `results/cold_warm/<engine>-<version>-<arm>/`.
+  It waits for an image smoke check like a correctness request. The choices are in the Dec 30 edit.
 - [ ] **28. Report with intervals.** `report.py` adds a table with intervals when a run set
   exists, and error bars on the chart. The single-run table stays and is labelled one run per
   cell. With no run set the output is unchanged. Test: fixtures; the existing report tests still
@@ -977,3 +977,14 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   (Jan 15) do not move. vllm 0.36.0 (Dec 25) and sglang 1.0.1 (Dec 19) are out. The correctness cells
   stay on 0.35.0 and 1.0.0, whose images this plan already describes; no engine has run yet, and
   every report names the version that ran.
+- **Dec 30, 2026 (slice 27b).** Choices made in 27b: (1) A `cold_warm` request names its engine,
+  version and arms. The arms are a required list, so an arm that stopped can run again alone while the
+  finished ones stay as they are. (2) Only vLLM 0.35.0 has it (`COLD_WARM_IMAGES` in `matrix.py`).
+  Another version needs its own Modal entry point, because Modal wants its functions at module level.
+  (3) The table of arms moved from `cold_warm.py` to `matrix.py`, so the budget check and the
+  container read the same one. (4) Any error stops only its own arm, not just an engine error as in
+  the correctness run. The GPU is paid for by then, and an error that left the loop would lose the
+  arms that had finished. The run still exits 1. (5) The steps after `--confirm` are now one function
+  that the correctness run and this one share. (6) The estimate did not change: 19 GPU minutes and
+  0.39 dollars for the three arms. No slice was added or removed and no date moved. If the Dec 30
+  image smoke does not succeed, it is pushed again on Dec 31 and every later request moves one day.

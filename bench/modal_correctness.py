@@ -4,6 +4,7 @@
     modal run bench/modal_correctness.py::vllm_0_35_0 --confirm           # both modes
     modal run bench/modal_correctness.py::sglang_0_5_2 --confirm --modes default
     modal run bench/modal_correctness.py::smoke_vllm_0_35_0               # the image on CPU, no GPU
+    modal run bench/modal_correctness.py::cold_warm_vllm_0_35_0 --confirm # the arms of vLLM 40896
 
 Each engine version has its own app, because `modal run` creates every function of an app before
 it starts and so builds every image of the app (read in modal 1.5.5, runner.py). One image tag that
@@ -21,6 +22,10 @@ one asked for, the engine imports (an error that only says there is no GPU count
 every file of IMAGE_FILES is there, the bench modules import from the image's copy, the prompt set
 matches its pinned SHA-256, and a server command builds for every mode of that version. Exit code 1
 when a check fails. A correctness request waits for this check to succeed (bench/gpu_request.py).
+
+The app of vLLM 0.35.0 also has cold_warm_vllm_0_35_0 for vLLM issue 40896. It runs the arms of
+bench/cold_warm.py one after another in the same image, and pulls the finished ones into
+results/cold_warm/<engine>-<version>-<arm>/ under the same rules.
 
 The image keeps the files at /root/inference-bench/bench/..., because every result file records
 the prompt set path relative to the parent of bench/ (bench/correctness.py). The weights are read
@@ -57,7 +62,10 @@ from matrix import (  # noqa: E402
     MODEL,
     MODES,
     SMOKE_TIMEOUT_S,
+    ColdWarmCell,
     CorrectnessCell,
+    cold_warm_cells,
+    cold_warm_estimate,
     correctness_cells,
     correctness_estimate,
     engine_image,
@@ -71,6 +79,7 @@ IMAGE_FILES = (
     "bench/correctness_client.py",
     "bench/correctness_compare.py",
     "bench/correctness_run.py",
+    "bench/cold_warm.py",
     "bench/prompts/correctness_v1.jsonl",
 )
 REMOTE_STAGING = "correctness-staging"
@@ -87,9 +96,14 @@ def entrypoint_name(engine: str, version: str) -> str:
     return f"{engine}_{version.replace('.', '_')}"
 
 
+def _names(text: str) -> list[str]:
+    """The items of a comma separated argument."""
+    return [item.strip() for item in text.split(",") if item.strip()]
+
+
 def cells_by_mode(engine: str, version: str, modes: str) -> dict[str, list[CorrectnessCell]]:
     """The correctness cells of one engine version, grouped by mode in the order asked for."""
-    wanted = [m.strip() for m in modes.split(",") if m.strip()]
+    wanted = _names(modes)
     if not wanted:
         raise ValueError("no mode was asked for")
     if len(set(wanted)) != len(wanted):
@@ -148,7 +162,7 @@ def pull_targets(
     return targets, sorted(cells - set(complete))
 
 
-def refuse_existing(local_root: Path, cells: Sequence[CorrectnessCell]) -> None:
+def refuse_existing(local_root: Path, cells: Sequence[CorrectnessCell | ColdWarmCell]) -> None:
     for cell in cells:
         if (Path(local_root) / cell.name).exists():
             raise FileExistsError(f"refusing to overwrite {Path(local_root) / cell.name}")
@@ -160,7 +174,14 @@ def modes_of(engine: str, version: str) -> list[str]:
 
 
 # The modules a correctness run imports inside the container, and the prompt set they read.
-BENCH_MODULES = ("correctness", "correctness_client", "correctness_compare", "correctness_run", "engine_server")
+BENCH_MODULES = (
+    "correctness",
+    "correctness_client",
+    "correctness_compare",
+    "correctness_run",
+    "cold_warm",
+    "engine_server",
+)
 PROMPT_SET = "correctness_v1"
 
 
@@ -237,6 +258,35 @@ def _commit() -> str:
     return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 
 
+def _run_and_pull(
+    engine: str,
+    version: str,
+    selection: Sequence[str],
+    cells: Sequence[CorrectnessCell | ColdWarmCell],
+    local_root: Path,
+    *,
+    unit: str,
+    run: Callable[[str, str, str], list[dict]],
+    pull: Callable[[str, Path], tuple[list, list[str]]],
+    commit: str | None,
+) -> int:
+    """After --confirm: refuse existing results, run the container, pull what finished.
+
+    unit is the key that names each entry of the container's report ("mode" or "arm").
+    """
+    refuse_existing(local_root, cells)
+    commit = _commit() if commit is None else commit
+    run_id = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ") + f"-{commit or 'nocommit'}"
+    report = run(",".join(selection), commit, run_id)
+    for entry in report:
+        print(f"== {entry[unit]}: {'done' if entry['ok'] else 'stopped: ' + entry.get('error', '')}", flush=True)
+    pulled, incomplete = pull(remote_dir(run_id, engine, version), local_root)
+    print(f"pulled {len(pulled)} files into {local_root}", flush=True)
+    for cell in incomplete:
+        print(f"incomplete, not pulled: {cell}", flush=True)
+    return 1 if incomplete or not all(entry["ok"] for entry in report) else 0
+
+
 def launch(
     engine: str,
     version: str,
@@ -262,17 +312,37 @@ def launch(
         print("Nothing was launched. Re-run with --confirm to spend money.")
         return 0
     local_root = Path(results) / "correctness"
-    refuse_existing(local_root, cells)
-    commit = _commit() if commit is None else commit
-    run_id = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ") + f"-{commit or 'nocommit'}"
-    report = run(",".join(groups), commit, run_id)
-    for mode in report:
-        print(f"== {mode['mode']}: {'done' if mode['ok'] else 'stopped: ' + mode.get('error', '')}", flush=True)
-    pulled, incomplete = pull(remote_dir(run_id, engine, version), local_root)
-    print(f"pulled {len(pulled)} files into {local_root}", flush=True)
-    for cell in incomplete:
-        print(f"incomplete, not pulled: {cell}", flush=True)
-    return 1 if incomplete or not all(mode["ok"] for mode in report) else 0
+    return _run_and_pull(
+        engine, version, list(groups), cells, local_root, unit="mode", run=run, pull=pull, commit=commit
+    )
+
+
+def cold_warm_launch(
+    engine: str,
+    version: str,
+    arms: str,
+    *,
+    confirm: bool,
+    run: Callable[[str, str, str], list[dict]],
+    pull: Callable[[str, Path], tuple[list, list[str]]],
+    results: Path = Path("results"),
+    commit: str | None = None,
+) -> int:
+    """The local side of a cold and warm run (vLLM 40896), with the same steps as launch."""
+    cells = cold_warm_cells(engine, version, _names(arms))
+    names = [c.arm.name for c in cells]
+    est = cold_warm_estimate(cells)
+    print(
+        f"{len(cells)} cold and warm arms of {engine} {version} ({', '.join(names)}) on one {GPU}"
+        f" into results/cold_warm/, about {est['total_seconds'] / 60:.1f} GPU-minutes,"
+        f" estimated ${est['total_usd']:.2f}",
+        flush=True,
+    )
+    if not confirm:
+        print("Nothing was launched. Re-run with --confirm to spend money.")
+        return 0
+    local_root = Path(results) / "cold_warm"
+    return _run_and_pull(engine, version, names, cells, local_root, unit="arm", run=run, pull=pull, commit=commit)
 
 
 # The container side
@@ -338,6 +408,30 @@ def _run(engine: str, version: str, modes: str, commit: str, run_id: str) -> lis
     finally:
         vol.commit()
     return report
+
+
+def _run_cold_warm(engine: str, version: str, arms: str, commit: str, run_id: str) -> list[dict]:
+    """The arms asked for, one after another (cold_warm.run_arms). The volume is saved after each."""
+    import cold_warm
+    import correctness_run
+    import engine_server
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(MODEL, allow_patterns=["*.json", "*.safetensors", "tokenizer*"])
+    vol.commit()
+
+    def start_for(arm):
+        return correctness_run.engine_starts(engine, arm.mode, cold_warm.arm_command(arm), engine_server.PORT)
+
+    return cold_warm.run_arms(
+        [cell.arm for cell in cold_warm_cells(engine, version, _names(arms))],
+        version,
+        start_for=start_for,
+        out_dir=Path("/vol") / remote_dir(run_id, engine, version),
+        after_arm=vol.commit,
+        environment=engine_server.environment(engine),
+        commit=commit,
+    )
 
 
 def _pull(remote: str, local_root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
@@ -410,6 +504,11 @@ def run_sglang_1_0_0(modes: str, commit: str, run_id: str) -> list[dict]:
     return _run("sglang", "1.0.0", modes, commit, run_id)
 
 
+@_gpu_function(app_vllm_0_35_0, "vllm", "0.35.0")
+def run_cold_warm_vllm_0_35_0(arms: str, commit: str, run_id: str) -> list[dict]:
+    return _run_cold_warm("vllm", "0.35.0", arms, commit, run_id)
+
+
 @_smoke_function(app_vllm_0_20_2, "vllm", "0.20.2")
 def run_smoke_vllm_0_20_2() -> dict:
     return _smoke("vllm", "0.20.2")
@@ -448,6 +547,12 @@ def sglang_0_5_2(confirm: bool = False, modes: str = "default") -> None:
 @app_sglang_1_0_0.local_entrypoint()
 def sglang_1_0_0(confirm: bool = False, modes: str = "default,deterministic") -> None:
     raise SystemExit(launch("sglang", "1.0.0", modes, confirm=confirm, run=run_sglang_1_0_0.remote, pull=_pull))
+
+
+@app_vllm_0_35_0.local_entrypoint()
+def cold_warm_vllm_0_35_0(confirm: bool = False, arms: str = "cache-on,cache-off,batch-invariant") -> None:
+    run = run_cold_warm_vllm_0_35_0.remote
+    raise SystemExit(cold_warm_launch("vllm", "0.35.0", arms, confirm=confirm, run=run, pull=_pull))
 
 
 @app_vllm_0_20_2.local_entrypoint()

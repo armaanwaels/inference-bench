@@ -42,7 +42,7 @@ to 0.35.0. Read, not run.
 
 **The two best candidates are unchanged**: vLLM 40896 first, vLLM 27433 (model coverage) second.
 `bench/cold_warm.py` now runs the three arms of the 40896 commands below. The request goes out
-about Jan 1, 2027.
+about Jan 1, 2027. Its request kind (`cold_warm`) was added on Dec 30, 2026. It has not run yet.
 
 ## Status on Dec 18, 2026 (slice 21, Scout 4)
 

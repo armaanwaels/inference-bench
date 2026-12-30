@@ -132,7 +132,10 @@ def test_there_is_one_app_per_engine_version_each_with_its_run_and_smoke_entry_p
         assert getattr(mc, f"run_{entry}").app is app
         assert getattr(mc, f"smoke_{entry}").app is app
         assert getattr(mc, f"run_smoke_{entry}").app is app
-        assert len([r for r in runnables if r.app is app]) == 4
+        # The run and the smoke check, each a function and an entry point, and the same two for
+        # the cold and warm run where there is one (slice 27b).
+        wanted = 6 if (engine, version) in matrix.COLD_WARM_IMAGES else 4
+        assert len([r for r in runnables if r.app is app]) == wanted
 
 
 def test_entry_point_names_are_python_names():

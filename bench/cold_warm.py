@@ -43,8 +43,8 @@ comparison.json is written last, so a directory without it is incomplete. A diff
 and does not stop an arm. An engine that exits, or a pass in which no request succeeded, stops it
 with correctness_run.EngineError.
 
-There is no command line. The Modal entry point of slice 27b calls run_arm inside the engine
-container. Standard library and the bench modules only.
+There is no command line. The cold_warm entry point of bench/modal_correctness.py calls run_arms
+inside the engine container. Standard library and the bench modules only.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ import http.client
 import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 import correctness
@@ -77,22 +76,13 @@ SETTLE_S = 2.0
 Counters = dict[str, float]
 
 
-@dataclass(frozen=True)
-class Arm:
-    name: str
-    mode: str
-    prefix_caching: bool
-
-
-ARMS = (
-    Arm("cache-on", "default", True),
-    Arm("cache-off", "default", False),
-    Arm("batch-invariant", "deterministic", True),
-)
+# Defined in matrix.py, because the budget check needs the arms too.
+Arm = matrix.ColdWarmArm
+ARMS = matrix.COLD_WARM_ARMS
 
 
 def cell_name(arm: Arm, version: str) -> str:
-    return f"{ENGINE}-{version}-{arm.name}"
+    return matrix.ColdWarmCell(ENGINE, version, arm).name
 
 
 def arm_command(arm: Arm) -> list[str]:
@@ -242,3 +232,32 @@ def run_arm(
     write(directory / "cache.json", result)
     write(directory / "comparison.json", comparison)
     return result
+
+
+def run_arms(
+    arms: Sequence[Arm],
+    version: str,
+    *,
+    start_for: Callable[[Arm], correctness_run.Start],
+    out_dir: Path,
+    after_arm: Callable[[], None] = lambda: None,
+    **options,
+) -> list[dict]:
+    """Run the arms one after another and report on each. An arm that stops does not stop the next.
+
+    start_for gives the engine start of an arm, after_arm is called when an arm has ended either way
+    (the container saves the volume there), and options go to run_arm. Any error stops only its own
+    arm: the GPU is paid for by then, and an error that left this loop would lose the other arms.
+    """
+    report = []
+    for arm in arms:
+        print(f"== {cell_name(arm, version)}", flush=True)
+        try:
+            result = run_arm(arm, version, start=start_for(arm), out_dir=out_dir, **options)
+        except Exception as err:  # noqa: BLE001 - reported, and the run then exits 1
+            report.append({"arm": arm.name, "ok": False, "error": f"{type(err).__name__}: {err}"[:500]})
+        else:
+            answer = {key: result[key] for key in ("cold_equals_warm", "cache_as_intended")}
+            report.append({"arm": arm.name, "ok": True, **answer})
+        after_arm()
+    return report

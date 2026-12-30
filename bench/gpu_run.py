@@ -16,8 +16,11 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
    the request. A correctness cell that already has a directory in `results/correctness/` is bad
    input, so nothing is launched or charged for a run whose files could not be pulled.
    `image_smoke` runs the `smoke_<engine>_<version>` entry point of `bench/modal_correctness.py`,
-   which builds that version's correctness image and checks it on CPU. A correctness request waits
-   until an image smoke check of its engine version has succeeded (step 3b).
+   which builds that version's correctness image and checks it on CPU. `cold_warm` runs the
+   `cold_warm_<engine>_<version>` entry point of the same file with `--confirm` and the arms in the
+   order of the request, and an arm that already has a directory in `results/cold_warm/` is bad
+   input. A correctness or cold_warm request waits until an image smoke check of its engine version
+   has succeeded (step 3b).
 3. Check that MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set and have the shape Modal uses (an id
    starts with "ak-", a secret with "as-", no spaces or line breaks). Problems are named by
    variable only, never with a value. On a problem nothing is launched, no ledger row is written,
@@ -81,6 +84,9 @@ COMMANDS = {
 }
 CORRECTNESS_APP = "bench/modal_correctness.py"
 CORRECTNESS_DIR = Path("results") / "correctness"
+COLD_WARM_DIR = Path("results") / "cold_warm"
+# Kinds whose cells each get one directory, which must not exist yet.
+CELL_DIRS = {"correctness": CORRECTNESS_DIR, "cold_warm": COLD_WARM_DIR}
 REPEATS_DIR = Path("results") / "repeats"
 REPEAT_DIR_NAME = re.compile(r"^r(\d{2})$")
 
@@ -163,9 +169,14 @@ def image_smoke_entrypoint(engine: str, version: str) -> str:
     return "smoke_" + correctness_entrypoint(engine, version)
 
 
-def existing_correctness_cells(root: Path, req: gpu_request.Request) -> list[str]:
-    """The cells of a correctness request that already have a directory in results/correctness/."""
-    return [c.name for c in req.cells if (Path(root) / CORRECTNESS_DIR / c.name).exists()]
+def cold_warm_entrypoint(engine: str, version: str) -> str:
+    """The cold and warm entry point of one engine version in bench/modal_correctness.py."""
+    return "cold_warm_" + correctness_entrypoint(engine, version)
+
+
+def existing_cells(root: Path, req: gpu_request.Request) -> list[str]:
+    """The cells of a correctness or cold_warm request that already have a result directory."""
+    return [c.name for c in req.cells if (Path(root) / CELL_DIRS[req.kind] / c.name).exists()]
 
 
 def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
@@ -182,6 +193,9 @@ def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
             "--modes",
             ",".join(modes),
         ]
+    if req.kind == "cold_warm":
+        target = f"{CORRECTNESS_APP}::{cold_warm_entrypoint(*req.image)}"
+        return ["modal", "run", target, "--confirm", "--arms", ",".join(c.arm.name for c in req.cells)]
     if req.kind not in COMMANDS:
         raise DriverError(f"kind {req.kind} is not wired to the Modal app yet")
     argv = list(COMMANDS[req.kind])
@@ -297,9 +311,9 @@ def run_request(
     try:
         req = gpu_request.parse(path)
         argv = command(req, next_repeat(root) if req.kind == "repeats" else 1)
-        if req.kind == "correctness" and (there := existing_correctness_cells(root, req)):
+        if req.kind in CELL_DIRS and (there := existing_cells(root, req)):
             raise DriverError(
-                f"{CORRECTNESS_DIR} already has these cells, refusing to run them again: {', '.join(there)}"
+                f"{CELL_DIRS[req.kind]} already has these cells, refusing to run them again: {', '.join(there)}"
             )
     except (gpu_request.RequestError, DriverError, OSError) as err:
         return Outcome(2, "invalid", str(err), None, None)

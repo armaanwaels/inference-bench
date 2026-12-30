@@ -5,7 +5,7 @@ name is the request name in the ledger (`results/SPEND.md`), and its date is the
 in UTC. The file holds one JSON object:
 
     {
-      "kind": "smoke", "repeats", "correctness" or "image_smoke",
+      "kind": "smoke", "repeats", "correctness", "image_smoke" or "cold_warm",
       "question": "what this run answers, one line",
       "limit_minutes": 45,
       "selection": {"engines": ["vllm", "sglang"], "cache": ["on", "off"], "concurrency": [1, 8, 32]},
@@ -29,6 +29,9 @@ in UTC. The file holds one JSON object:
 - "image_smoke" builds the correctness image of one engine version and checks it on CPU (the
   `smoke_<engine>_<version>` entry point of `bench/modal_correctness.py`). It takes "engine" and
   "version", the same as a correctness request, and no "modes". It uses no GPU.
+- "cold_warm" runs the cold and warm arms of vLLM issue 40896 on one L4 (bench/cold_warm.py). It
+  takes "engine", "version" and "arms" (a list of names from `matrix.COLD_WARM_ARMS`, run in the
+  order given). Only the engine versions in `matrix.COLD_WARM_IMAGES` have it.
 - Other kinds (candidate) are added by later slices. Until then they are refused.
 - Unknown keys and repeated keys are refused, so a typo never falls back to a default.
 
@@ -37,6 +40,7 @@ The estimate:
 - "repeats": `matrix.estimate` of the selected cells for the number of passes (each pass starts
   its engines again), priced at the whole container rate the ledger uses (`spend.usd_per_second`).
 - "correctness": `matrix.correctness_estimate` of its cells, at the same container rate.
+- "cold_warm": `matrix.cold_warm_estimate` of its arms, at the same container rate.
 - "smoke" and "image_smoke": `matrix.py` has no time model for them, so the estimate is the time
   limit itself.
 - The worst case is the full time limit charged the way the ledger charges a run whose outcome
@@ -52,9 +56,9 @@ The decision is "go" only when every check passes. Otherwise it is "abort" with 
 - the ledger cannot be read (a damaged ledger is never read as zero);
 - the running total plus the estimate, or plus the worst case, would reach 100 US dollars.
   Spend must stay under 100, so reaching exactly 100 also aborts;
-- a correctness request whose engine version has no image smoke check that succeeded: no run
-  record in `results/runs/` with kind "image_smoke", that engine and version, and outcome
-  "success". A record that cannot be read never counts.
+- a correctness or cold_warm request whose engine version has no image smoke check that
+  succeeded: no run record in `results/runs/` with kind "image_smoke", that engine and version,
+  and outcome "success". A record that cannot be read never counts.
 
     python bench/gpu_request.py check FILE [--ledger PATH]
         exit 0 go, 1 abort, 2 the request file is invalid
@@ -81,19 +85,21 @@ BUDGET_USD = Decimal(100)
 MAX_LIMIT_MINUTES = matrix.MAX_RUN_MINUTES
 MAX_REPEATS = 10
 
-KINDS = ("smoke", "repeats", "correctness", "image_smoke")
-GPU_BY_KIND = {"smoke": "none", "repeats": "L4", "correctness": "L4", "image_smoke": "none"}
+KINDS = ("smoke", "repeats", "correctness", "image_smoke", "cold_warm")
+GPU_BY_KIND = {"smoke": "none", "repeats": "L4", "correctness": "L4", "image_smoke": "none", "cold_warm": "L4"}
 KEYS_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection", "repeats"},
     "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
     "image_smoke": {"kind", "question", "limit_minutes", "engine", "version"},
+    "cold_warm": {"kind", "question", "limit_minutes", "engine", "version", "arms"},
 }
 REQUIRED_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection"},
     "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
     "image_smoke": {"kind", "question", "limit_minutes", "engine", "version"},
+    "cold_warm": {"kind", "question", "limit_minutes", "engine", "version", "arms"},
 }
 SELECTION_VALUES = {
     "engines": ("vllm", "sglang"),
@@ -116,10 +122,11 @@ class Request:
     question: str
     limit_minutes: int
     gpu: str
-    # matrix.Cell for "repeats", matrix.CorrectnessCell for "correctness", empty for "smoke".
+    # matrix.Cell for "repeats", matrix.CorrectnessCell for "correctness", matrix.ColdWarmCell for
+    # "cold_warm", empty for the smoke kinds.
     cells: tuple
     repeats: int
-    # (engine, version) for "correctness" and "image_smoke", None for the other kinds.
+    # (engine, version) for "correctness", "image_smoke" and "cold_warm", None for the other kinds.
     image: tuple[str, str] | None = None
 
 
@@ -212,6 +219,16 @@ def _correctness_cells(engine, version, modes) -> tuple[matrix.CorrectnessCell, 
     return tuple(cells)
 
 
+def _cold_warm_cells(engine, version, arms) -> tuple[matrix.ColdWarmCell, ...]:
+    _engine_version(engine, version)
+    if not isinstance(arms, list) or not arms:
+        raise RequestError(f"arms must be a list with at least one item, got {arms!r}")
+    try:
+        return tuple(matrix.cold_warm_cells(engine, version, arms))
+    except ValueError as err:
+        raise RequestError(str(err)) from None
+
+
 def parse(path: Path) -> Request:
     """Read and check one request file. Anything wrong is a RequestError naming the field."""
     path = Path(path)
@@ -254,6 +271,9 @@ def parse(path: Path) -> Request:
     elif kind == "correctness":
         cells = _correctness_cells(body["engine"], body["version"], body["modes"])
         image = (body["engine"], body["version"])
+    elif kind == "cold_warm":
+        cells = _cold_warm_cells(body["engine"], body["version"], body["arms"])
+        image = (body["engine"], body["version"])
     elif kind == "image_smoke":
         image = _engine_version(body["engine"], body["version"])
 
@@ -265,6 +285,8 @@ def _estimate_seconds(req: Request) -> Decimal:
         return Decimal(req.limit_minutes * 60)
     if req.kind == "correctness":
         return Decimal(str(matrix.correctness_estimate(list(req.cells))["total_seconds"]))
+    if req.kind == "cold_warm":
+        return Decimal(str(matrix.cold_warm_estimate(list(req.cells))["total_seconds"]))
     return Decimal(str(matrix.estimate(list(req.cells), repeats=req.repeats)["total_seconds"]))
 
 
@@ -302,7 +324,7 @@ def decide(
         reasons.append(f"request {req.name} is already in the ledger")
     if today in ledger_dates:
         reasons.append(f"the ledger already has a row from today ({today})")
-    if req.kind == "correctness" and req.image not in smoked_images:
+    if req.kind in ("correctness", "cold_warm") and req.image not in smoked_images:
         engine, version = req.image
         reasons.append(
             f"no image_smoke check of {engine} {version} has succeeded yet, so its correctness image is untested"

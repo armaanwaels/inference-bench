@@ -4,8 +4,17 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
-- **Dec 29, 2026. The first GPU request is out** (repeats r01, one pass of the 21 cells). It was still
-  running when this entry was written, so there is no result and no number yet. The Dec 30 run reads it.
+- **Dec 30, 2026. The first GPU pass worked** (repeats r01). All 21 cells are committed under
+  `results/repeats/r01/`, no request failed, and the set loads. It took 28.33 GPU minutes and 0.5872
+  dollars. The ledger total is 0.8156 dollars. One pass gives no interval: that needs at least 3, due
+  Jan 3, 2027.
+- **Dec 30, 2026. Today's request was still waiting for a GitHub runner** when this entry was written
+  (image smoke, vLLM 0.35.0, no GPU). The driver refuses a request that starts after its own UTC
+  day. If that happened, nothing was spent, and the Dec 31 run pushes the check again.
+- **Dec 30, 2026. Still true: no upstream reproduction has been run.** The code for the first one
+  (vLLM 40896) is ready. It is planned for Jan 1, 2027. The Dec 17 decision is still Armaan's.
+- **Dec 29, 2026. The first GPU request is out** (repeats r01, one pass of the 21 cells). Closed, see
+  Dec 30.
 - **Dec 29, 2026. Still true: no upstream reproduction has been run.** The first is planned for Jan 1,
   2027 (vLLM 40896). vLLM 0.36.0 (Dec 25) now has a cold and warm cache test for one model family, so
   the best candidate is a smaller contribution than before. See `UPSTREAM.md`, "Status on Dec 29".
@@ -2721,6 +2730,75 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 - Read the result of r01 first: does it load with `python bench/runs.py`, and does the ledger have its
   row. If it failed, fixing the cause comes before any new request.
 - Slice 27b: the 40896 request kind. The day's request is the image smoke check of vLLM 0.35.0.
+
+**Armaan must do**
+
+- Nothing for the GPU runs.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com and modal.com for this scheduled task. Without it
+  the issue threads stay as seen on Dec 4 and the GPU price stays as read on Nov 26.
+
+## Dec 30, 2026: slice 27b (the 40896 request kind)
+
+**Actions result of the last push**
+
+- Run 52637916226, workflow `test`, on `autopilot` at 2e2215b (Dec 29 log): concluded success.
+- Run 52637916396, workflow `loadgen-mock`, on `autopilot` at 2e2215b: concluded success.
+
+**The Dec 29 request: repeats r01, succeeded**
+
+- Run 52636789664, workflow `gpu-run`, on 7368896: concluded success. Commit 8fd9eac added the
+  result files, the run record and the ledger row.
+- 28.33 measured minutes against an estimate of 26.35, 0.5872 dollars, ledger total 0.8156 dollars.
+- `python bench/runs.py` loads it: 21 of 21 cells, one run each. Every cell file says 0 errors.
+  vLLM is 0.20.2 and SGLang 0.5.2, as pinned.
+- The test that the committed repeats load ran for the first time (it was skipped until now) and passed.
+- No table or chart uses r01 yet. That is slice 28.
+
+**Today's request: image smoke, vLLM 0.35.0 (pushed first, before the slice)**
+
+- The suite passed on 8fd9eac (1075 passed, none skipped, Python 3.11), the request tests passed with
+  the new file, and the local budget check said go: estimate and worst case 0.2222 dollars.
+- Pushed `runs/requests/2026-12-30-image-smoke-vllm-0.35.0.json` (kind `image_smoke`, limit 30
+  minutes, no GPU) in commit 5e90ca3 at 23:21 UTC.
+- Run 52861112194, workflow `gpu-run`: still queued at 23:31 UTC, with no runner assigned. `test`
+  (52861112239) and `loadgen-mock` (52861112210) on the same commit were queued too, so the cause is not
+  in the request. No result was seen.
+- This check runs the code of 5e90ca3, from before the slice, so its image does not hold
+  `cold_warm.py`. That file is standard library only, and a test imports it from a copy of the image
+  files alone. The Dec 31 correctness request builds the image with the file in it.
+- The Modal pricing page could not be read today (the fetch needed an approval). The estimates use
+  the prices in `bench/matrix.py`, last compared with that page on Nov 26, 2026.
+
+**Slice 27b done (code)**
+
+- A request file of kind `cold_warm` now goes from the budget check to Modal and back:
+  `gpu_request.py`, `gpu_run.py`, `modal_correctness.py`, `matrix.py`, `cold_warm.py`.
+- It has not run on Modal, and no result number changed. The choices are in PLAN.md, Dec 30 edit.
+
+**Tests**
+
+- New `tests/test_cold_warm_request.py`, 41 tests, written first and seen failing (`matrix` had no list
+  of images for this run: collection error). The test of the part that runs on the GPU was added after the
+  code: it replaces the download, the volume and the engine, and checks the command and mode of each arm.
+- `tests/test_modal_correctness.py`: the vLLM 0.35.0 app is now expected to have two more parts.
+- Ten lines were broken on purpose, one at a time: the wait for the image check, the result directory
+  in the driver and in the Modal file, `--confirm`, catching only engine errors, saving after each arm,
+  the slowdown and the engine starts in the estimate, the file missing from the image, and the mode of an
+  arm. Each made at least one test fail. All were put back.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 1117 passed.
+- `uv run --python 3.13 pytest -q`: 1117 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 58 files already formatted.
+- `go vet ./...`, `gofmt` and `go test ./...` ran in the cloud run with Go 1.27.5: all passed. No Go
+  code changed.
+
+**Next slice**
+
+- Read the image smoke result first. If it succeeded, the day's request is correctness, vLLM 0.35.0.
+  If it did not run or failed, push the check again (after a fix if one is needed) and move every
+  later request one day.
+- Slice 28: the report with intervals. Only r01 exists on Dec 31, and an interval needs 3 passes, so
+  the code is written on fixtures and the regenerated report waits for result files (r03, Jan 3).
 
 **Armaan must do**
 

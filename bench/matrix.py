@@ -261,6 +261,66 @@ def correctness_estimate(cells: list[CorrectnessCell]) -> dict[str, float]:
     return _priced(sum(c.estimated_seconds() for c in cells), startup_seconds)
 
 
+# The cold and warm run for vLLM issue 40896 (bench/cold_warm.py). One arm is one fresh server that
+# gets the prompt set twice. Only the images listed here have a Modal entry point for it.
+COLD_WARM_IMAGES = (("vllm", "0.35.0"),)
+COLD_WARM_PASSES = 2
+
+
+@dataclass(frozen=True)
+class ColdWarmArm:
+    name: str
+    mode: str
+    prefix_caching: bool
+
+
+COLD_WARM_ARMS = (
+    ColdWarmArm("cache-on", "default", True),
+    ColdWarmArm("cache-off", "default", False),
+    ColdWarmArm("batch-invariant", "deterministic", True),
+)
+
+
+@dataclass(frozen=True)
+class ColdWarmCell:
+    """One arm on one engine version."""
+
+    engine: str
+    version: str
+    arm: ColdWarmArm
+
+    @property
+    def name(self) -> str:
+        return f"{self.engine}-{self.version}-{self.arm.name}"
+
+    def estimated_seconds(self) -> float:
+        """Every prompt of every pass, one at a time. Cached prompt tokens save nothing here."""
+        seconds = COLD_WARM_PASSES * CORRECTNESS_PROMPTS * CORRECTNESS_MAX_TOKENS / SINGLE_STREAM_TOKENS_PER_S
+        return seconds * (DETERMINISTIC_SLOWDOWN if self.arm.mode == "deterministic" else 1.0)
+
+
+def cold_warm_cells(engine: str, version: str, arms: list[str]) -> list[ColdWarmCell]:
+    """The named arms on one engine version, in the order asked for."""
+    if (engine, version) not in COLD_WARM_IMAGES:
+        raise ValueError(f"there is no cold and warm run for {engine} {version}")
+    known = {arm.name: arm for arm in COLD_WARM_ARMS}
+    if not arms:
+        raise ValueError("no arm was asked for")
+    for name in arms:
+        if not isinstance(name, str) or name not in known:
+            raise ValueError(f"unknown arm {name!r}, expected one of {', '.join(known)}")
+    if len(set(arms)) != len(arms):
+        raise ValueError(f"an arm is listed twice in {arms!r}")
+    return [ColdWarmCell(engine, version, known[name]) for name in arms]
+
+
+def cold_warm_estimate(cells: list[ColdWarmCell]) -> dict[str, float]:
+    """Time and cost. Every arm starts its own engine."""
+    if not cells:
+        raise ValueError("no cells to estimate")
+    return _priced(sum(c.estimated_seconds() for c in cells), len(cells) * ENGINE_START_SECONDS)
+
+
 def _print_correctness(as_json: bool) -> None:
     cells = correctness_cells()
     est = correctness_estimate(cells)
