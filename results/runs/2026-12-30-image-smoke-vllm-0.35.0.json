@@ -1,0 +1,22 @@
+{
+  "request": "2026-12-30-image-smoke-vllm-0.35.0",
+  "kind": "image_smoke",
+  "question": "Does the vLLM 0.35.0 correctness image build, hold that version and pass its CPU checks, with no GPU?",
+  "limit_minutes": 30,
+  "gpu": "none",
+  "engine": "vllm",
+  "version": "0.35.0",
+  "decision": [
+    "request 2026-12-30-image-smoke-vllm-0.35.0: image_smoke, gpu none, 0 cells, 1 pass(es), limit 30 min",
+    "question: Does the vLLM 0.35.0 correctness image build, hold that version and pass its CPU checks, with no GPU?",
+    "estimate 30.00 min, 0.2222 USD; worst case 0.2222 USD; ledger total 0.8156 USD; budget 100 USD",
+    "decision: abort",
+    "- request date 2026-12-30 is not today (2026-12-31, UTC)"
+  ],
+  "reasons": [
+    "request date 2026-12-30 is not today (2026-12-31, UTC)"
+  ],
+  "outcome": "refused",
+  "argv": null,
+  "checked_at": "2026-12-31T00:00:22+00:00"
+}
