@@ -1,12 +1,27 @@
-"""Turn the per-cell summaries in results/ into a markdown table and one chart."""
+"""Turn the per-cell summaries in results/ into a markdown table and one chart.
+
+When results/repeats/ exists, add a table with bootstrap intervals from the repeated runs, and a second
+chart with error bars. Without it the output is the one-run-per-cell report and nothing else.
+"""
 
 from __future__ import annotations
 
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bootstrap  # noqa: E402
+import metrics  # noqa: E402
+from bootstrap import Interval  # noqa: E402
+from matrix import Cell  # noqa: E402
+
+import runs  # noqa: E402
+
 RESULTS = Path(__file__).resolve().parents[1] / "results"
+REPEATS_CHART = "tokens_per_sec_repeats.png"
 GPU_USD_PER_SECOND = {"L4": 0.000222, "A10": 0.000306}
 
 
@@ -93,6 +108,118 @@ def environment_block(cold: list[dict]) -> str:
             "",
         ]
     return "\n".join(rows)
+
+
+@dataclass(frozen=True)
+class Repeats:
+    """A run set and the intervals of its cells. A cell with too few runs has no entry in `intervals`."""
+
+    run_set: runs.RunSet
+    intervals: dict[Cell, metrics.CellIntervals]
+
+
+def load_repeats(directory: Path, **settings) -> Repeats | None:
+    """The repeated runs in results/repeats/, or None when there are none.
+
+    Raises ValueError on a run set that cannot be read, so a damaged pass is never a silent gap.
+    `settings` (level, resamples, seed) go to the bootstrap.
+    """
+    directory = Path(directory)
+    if not directory.is_dir():
+        return None
+    run_set = runs.load_run_set(directory)
+    intervals = {
+        cell: metrics.cell_intervals(cell_runs, **settings)
+        for cell, cell_runs in run_set.cells.items()
+        if len(cell_runs) >= bootstrap.MIN_VALUES
+    }
+    return Repeats(run_set, intervals)
+
+
+def _table_order(cell: Cell) -> tuple:
+    return (cell.engine, cell.prefix_caching, cell.bucket, cell.concurrency)
+
+
+def _interval_text(iv: Interval, digits: int) -> str:
+    return f"{iv.estimate:.{digits}f} [{iv.low:.{digits}f}, {iv.high:.{digits}f}]"
+
+
+def repeats_section(repeats: Repeats | None) -> str:
+    """Markdown for the repeated runs, or "" when there are none. No number without an interval."""
+    if repeats is None:
+        return ""
+    run_set, intervals = repeats.run_set, repeats.intervals
+    n = len(run_set.runs)
+    passes = f"{n} pass{'es' if n != 1 else ''} ({', '.join(run_set.runs)})"
+    lines = [
+        "",
+        "## Repeated runs",
+        "",
+        f"{passes} of the matrix, separate from the table at the top of this file, which is one run per cell.",
+    ]
+    if not intervals:
+        lines[-1] += f" An interval needs at least {bootstrap.MIN_VALUES} runs of a cell, so there is none yet."
+        return "\n".join(lines) + "\n"
+
+    iv = next(iter(intervals.values())).throughput
+    lines += [
+        f"Each entry is the estimate and its {iv.level * 100:g}% bootstrap interval ({iv.resamples} resamples,"
+        f" seed {iv.seed}). Output tok/s is the mean over runs, resampled over runs. The other columns are"
+        " nearest rank percentiles of the requests of all runs together, resampled over runs and then over"
+        " requests inside each run. With this few runs an interval describes the runs that exist. It cannot"
+        " reach past the slowest request seen, so the true p99 can be higher than its upper end.",
+        "",
+        "| Engine | Prefix cache | Bucket | Concurrency | Runs | Requests | Failed | Output tok/s | TTFT p50 ms |"
+        " TTFT p95 ms | TTFT p99 ms | Latency p95 ms |",
+        "|" + "---|" * 12,
+    ]
+    for cell in sorted(intervals, key=_table_order):
+        ci = intervals[cell]
+        entries = [
+            cell.engine,
+            "on" if cell.prefix_caching else "off",
+            cell.bucket,
+            cell.concurrency,
+            len(ci.runs),
+            ci.requests,
+            ci.failed,
+            _interval_text(ci.throughput, 1),
+            *(_interval_text(ci.ttft_ms[p], 0) for p in ("p50", "p95", "p99")),
+            _interval_text(ci.latency_ms["p95"], 0),
+        ]
+        lines.append("| " + " | ".join(str(e) for e in entries) + " |")
+
+    short = sorted((c for c in run_set.expected if c not in intervals), key=_table_order)
+    if short:
+        named = ", ".join(f"{c.label} ({len(run_set.cells.get(c, ()))})" for c in short)
+        lines += ["", f"No interval, fewer than {bootstrap.MIN_VALUES} runs: {named}."]
+
+    cell_runs = [cr for crs in run_set.cells.values() for cr in crs]
+    setup = cell_runs[0].setup
+    versions = sorted({f"{cr.cell.engine} {cr.setup['engine_version']}" for cr in cell_runs})
+    commits = sorted({str(cr.summary.get("commit", "unrecorded")) for cr in cell_runs})
+    lines += [
+        "",
+        f"Model {setup['model']}, dtype {setup['dtype']}, GPU {setup['gpu']}, max_tokens {setup['max_tokens']},"
+        f" {', '.join(versions)}, measured at commit{'s' if len(commits) > 1 else ''} {', '.join(commits)}. The"
+        " files are in `results/repeats/`, one directory per pass.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def repeats_series(repeats: Repeats) -> dict[str, tuple[list, list, list, list]]:
+    """Per chart line: concurrency, mean tokens per second, and the distance down and up to the interval ends."""
+    series: dict[str, tuple[list, list, list, list]] = {}
+    for cell in sorted(repeats.intervals, key=_table_order):
+        if not cell.prefix_caching:
+            continue
+        iv = repeats.intervals[cell].throughput
+        points = (cell.concurrency, iv.estimate, iv.estimate - iv.low, iv.high - iv.estimate)
+        for column, value in zip(
+            series.setdefault(f"{cell.engine} {cell.bucket}", ([], [], [], [])), points, strict=True
+        ):
+            column.append(value)
+    return series
 
 
 COMPARISON_FORMAT = "correctness-comparison-v1"
@@ -260,13 +387,28 @@ def correctness_section(directory: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def chart(summaries: list[dict], path: Path) -> None:
+def _new_chart():
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    return plt.subplots(figsize=(7, 4.5))
+
+
+def _save_chart(fig, ax, title: str, path: Path) -> None:
+    ax.set_xscale("log", base=2)
+    ax.set_xlabel("concurrent requests")
+    ax.set_ylabel("output tokens / second")
+    ax.set_title(title)
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+
+
+def chart(summaries: list[dict], path: Path) -> None:
+    fig, ax = _new_chart()
     for engine in sorted({s["engine"] for s in summaries}):
         for bucket in sorted({s["bucket"] for s in summaries}):
             points = sorted(
@@ -277,27 +419,34 @@ def chart(summaries: list[dict], path: Path) -> None:
             if points:
                 xs, ys = zip(*points, strict=True)
                 ax.plot(xs, ys, marker="o", label=f"{engine} {bucket}")
-    ax.set_xscale("log", base=2)
-    ax.set_xlabel("concurrent requests")
-    ax.set_ylabel("output tokens / second")
-    ax.set_title(f"{summaries[0]['model']} on {summaries[0]['gpu']}")
-    ax.grid(alpha=0.3)
-    ax.legend(fontsize=8)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    _save_chart(fig, ax, f"{summaries[0]['model']} on {summaries[0]['gpu']}", path)
+
+
+def repeats_chart(repeats: Repeats, path: Path) -> None:
+    fig, ax = _new_chart()
+    for label, (xs, ys, below, above) in repeats_series(repeats).items():
+        ax.errorbar(xs, ys, yerr=[below, above], marker="o", capsize=3, label=label)
+    first = next(iter(repeats.intervals.values()))
+    setup = repeats.run_set.cells[first.cell][0].setup
+    counts = sorted({len(ci.runs) for ci in repeats.intervals.values()})
+    n = f"{counts[0]} runs" if len(counts) == 1 else f"{counts[0]} to {counts[-1]} runs"
+    title = f"{setup['model']} on {setup['gpu']}, mean of {n}, {first.throughput.level * 100:g}% interval"
+    _save_chart(fig, ax, title, path)
 
 
 def main() -> None:
     summaries, cold = load()
     try:
-        correctness = correctness_section(RESULTS / "correctness")
+        repeats = load_repeats(RESULTS / "repeats")
+        extra = repeats_section(repeats) + correctness_section(RESULTS / "correctness")
     except ValueError as error:
         sys.exit(f"report: {error}")
-    (RESULTS / "summary.md").write_text(
-        table(summaries) + cold_start_table(cold) + environment_block(cold) + correctness
-    )
+    (RESULTS / "summary.md").write_text(table(summaries) + cold_start_table(cold) + environment_block(cold) + extra)
     chart(summaries, RESULTS / "tokens_per_sec.png")
     print(f"wrote {RESULTS / 'summary.md'} and {RESULTS / 'tokens_per_sec.png'} from {len(summaries)} cells")
+    if repeats is not None and repeats.intervals:
+        repeats_chart(repeats, RESULTS / REPEATS_CHART)
+        print(f"wrote {RESULTS / REPEATS_CHART} from {len(repeats.run_set.runs)} passes")
 
 
 if __name__ == "__main__":

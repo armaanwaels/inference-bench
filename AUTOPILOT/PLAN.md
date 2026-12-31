@@ -10,8 +10,9 @@ One slice per daily run. Slice 1 was done on Nov 26, 2026. Slice 13 was split in
 (13a and 13b), slice 18 on Dec 14 (18a and 18b), slice 22 on Dec 19 (22a and 22b), and slice 22b
 on Dec 20 (22b and 22c), and slice 22c on Dec 21 (22c and 22d). No run happened on Dec 22, so slice
 22d was done on Dec 23. Slice 23 was split on Dec 24 (23a and 23b). Slice 27 was split on Dec 29 (27a and
-27b). From slice 28 on, slice N lands on Nov 26 plus N + 7 days, so slice 37 lands on Jan 9, 2027. Slice 38 was added on Dec 28 and waits for
-the last GPU request: Jan 15, 2027, inside the allowed window (not before Dec 16, 2026, not after
+27b), and slice 28 on Dec 31 (28a and 28b, where 28b waits for result files and shares a day with
+slice 33). From slice 28 on, slice N lands on Nov 26 plus N + 7 days, so slice 37 lands on Jan 9,
+2027. Slice 38 was added on Dec 28 and waits for the last GPU request: Jan 16, 2027, inside the allowed window (not before Dec 16, 2026, not after
 Jan 25, 2027). Every lost day moves the end date by one day.
 
 ## Where the repository stood on Nov 26, 2026
@@ -141,20 +142,23 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 
 **Order of the 17 requests, set on Dec 28, 2026, when the first smoke request succeeded.** One a
 day. This order replaces the "pushed with slice" column above and the request named in a slice
-title. A request that fails or is not sound is fixed first, and everything after it moves.
+title. A request that fails or is not sound is fixed first, and everything after it moves. Every date
+from Dec 31 on moved one day later on Dec 31, because the Dec 30 image smoke was refused (it started
+after midnight UTC) and was pushed again.
 
 | Date | Request |
 |---|---|
 | Dec 29 | repeats r01 |
-| Dec 30 | image smoke, vLLM 0.35.0 |
-| Dec 31 | correctness, vLLM 0.35.0 |
-| Jan 1 | vLLM 40896, cold and warm (kind `cold_warm`, written in slice 27b) |
-| Jan 2, 3 | repeats r02, r03 |
-| Jan 4, 5, 6 | candidate c01, c02, c03 (after slice 29) |
-| Jan 7, 8 | repeats r04, r05 |
-| Jan 9, 10 | image smoke, then correctness, vLLM 0.20.2 |
-| Jan 11, 12 | image smoke, then correctness, SGLang 1.0.0 |
-| Jan 13, 14 | image smoke, then correctness, SGLang 0.5.2 |
+| Dec 30 | image smoke, vLLM 0.35.0 (refused, nothing launched) |
+| Dec 31 | image smoke, vLLM 0.35.0, again (succeeded) |
+| Jan 1 | correctness, vLLM 0.35.0 |
+| Jan 2 | vLLM 40896, cold and warm (kind `cold_warm`, written in slice 27b) |
+| Jan 3, 4 | repeats r02, r03 |
+| Jan 5, 6, 7 | candidate c01, c02, c03 (after slice 29) |
+| Jan 8, 9 | repeats r04, r05 |
+| Jan 10, 11 | image smoke, then correctness, vLLM 0.20.2 |
+| Jan 12, 13 | image smoke, then correctness, SGLang 1.0.0 |
+| Jan 14, 15 | image smoke, then correctness, SGLang 0.5.2 |
 
 Three baseline passes, three candidate passes and one correctness result are in by slice 36 (Jan 8),
 which is the least the gate needs. Slice 38 repeats the reports with everything.
@@ -521,11 +525,17 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
   loop over the arms in `cold_warm.py`, and the entry point `cold_warm_vllm_0_35_0` in
   `modal_correctness.py`. Finished arms are pulled to `results/cold_warm/<engine>-<version>-<arm>/`.
   It waits for an image smoke check like a correctness request. The choices are in the Dec 30 edit.
-- [ ] **28. Report with intervals.** `report.py` adds a table with intervals when a run set
-  exists, and error bars on the chart. The single-run table stays and is labelled one run per
-  cell. With no run set the output is unchanged. Test: fixtures; the existing report tests still
-  pass. Then the report is regenerated from the committed repeats, and the README gains a table
-  whose every number comes from those files.
+- [x] **28a. Report with intervals.** Code done Dec 31, 2026 (request: image smoke, vLLM 0.35.0,
+  again). Split from slice 28 under rule 11. `report.py` adds a section "Repeated runs" with a table of
+  intervals when `results/repeats/` exists, and a second chart with error bars,
+  `results/tokens_per_sec_repeats.png`. The single-run table and chart stay as they are, and the new
+  section calls that table one run per cell. With no run set the output is unchanged. The choices are
+  in the Dec 31 edit.
+- [ ] **28b. The regenerated report.** Waits for result files: 3 passes, so r03 (Jan 4). Done by the run
+  that reads r03 (Jan 5, next to slice 33). Regenerate `results/summary.md` and the new chart from the
+  committed repeats. The README gains a table whose every number comes from those files, and each
+  sentence under "What the numbers say" is checked against the intervals and changed where they do
+  not support it. No new code.
 
 ### Part F: release gate (goal 3)
 
@@ -988,3 +998,15 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   that the correctness run and this one share. (6) The estimate did not change: 19 GPU minutes and
   0.39 dollars for the three arms. No slice was added or removed and no date moved. If the Dec 30
   image smoke does not succeed, it is pushed again on Dec 31 and every later request moves one day.
+- **Dec 31, 2026 (slice 28a).** Choices made in 28a: (1) The error bars are in a second chart, not in the
+  existing one. The old chart belongs to the one-run-per-cell table, and the old and new numbers in one
+  picture would mix two sets of runs. (2) The repeats table is a section of its own after the
+  environment block and before the correctness section. It has the columns of the old table without the
+  cost column, plus runs, requests and failed requests. (3) A cell with fewer than 3 runs gets no row
+  and is named under the table with its number of runs. When no cell has 3 runs the section says how
+  many passes exist and shows no number. (4) A damaged run set stops the report before anything is
+  written, like a damaged correctness file. (5) The committed `results/summary.md` was not regenerated:
+  with one pass it would only say that there is no interval yet. That and the README table are slice
+  28b. (6) The Dec 30 image smoke started at 00:00 UTC on Dec 31 and was refused for its date, so it was
+  pushed again today and every later request moves one day. The last request is due Jan 15 and slice 38
+  moves from Jan 15 to Jan 16, 2027. Slices 29 to 37 keep their dates.

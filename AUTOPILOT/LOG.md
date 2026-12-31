@@ -4,13 +4,34 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Dec 31, 2026. The first correctness run is ready to go.** The vLLM 0.35.0 image check succeeded
+  (4.51 minutes, no GPU, 0.0335 dollars, ledger total 0.8491 dollars). The correctness request goes out
+  Jan 1. The Dec 30 try was refused because GitHub had no runner until after midnight UTC, so nothing
+  was spent then and every later request moves one day. Repeats r02 to r05 are now due Jan 3, 4, 8 and
+  9, and the plan ends Jan 16, 2027.
+- **Dec 31, 2026. The README's comparison of the two engines under load did not hold in r01.** One pass
+  is not a conclusion, but until r03 is in (Jan 4) do not quote it as a finding. Both columns are one
+  run per cell, at 32 concurrent requests, from the committed files in `results/` and
+  `results/repeats/r01/`:
+
+  | Metric | September run | r01 |
+  |---|---|---|
+  | Short prompts, TTFT p50, vLLM | 639 ms | 283 ms |
+  | Short prompts, TTFT p50, SGLang | 258 ms | 337 ms |
+  | Long prompts, output tok/s, vLLM | 252.7 | 309.2 |
+  | Long prompts, output tok/s, SGLang | 310.2 | 317.3 |
+  | Long prompts, output tok/s, vLLM, prefix cache off | 147.1 | 146.1 |
+
+- **Dec 31, 2026. Still true: no upstream reproduction has been run.** The first (vLLM 40896) is now
+  planned for Jan 2, 2027. The Dec 17 decision is still Armaan's.
 - **Dec 30, 2026. The first GPU pass worked** (repeats r01). All 21 cells are committed under
   `results/repeats/r01/`, no request failed, and the set loads. It took 28.33 GPU minutes and 0.5872
   dollars. The ledger total is 0.8156 dollars. One pass gives no interval: that needs at least 3, due
   Jan 3, 2027.
 - **Dec 30, 2026. Today's request was still waiting for a GitHub runner** when this entry was written
   (image smoke, vLLM 0.35.0, no GPU). The driver refuses a request that starts after its own UTC
-  day. If that happened, nothing was spent, and the Dec 31 run pushes the check again.
+  day. If that happened, nothing was spent, and the Dec 31 run pushes the check again. Closed: it was
+  refused, see Dec 31.
 - **Dec 30, 2026. Still true: no upstream reproduction has been run.** The code for the first one
   (vLLM 40896) is ready. It is planned for Jan 1, 2027. The Dec 17 decision is still Armaan's.
 - **Dec 29, 2026. The first GPU request is out** (repeats r01, one pass of the 21 cells). Closed, see
@@ -2804,5 +2825,76 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 
 - Nothing for the GPU runs.
 - Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: allow web page fetches from github.com and modal.com for this scheduled task. Without it
+  the issue threads stay as seen on Dec 4 and the GPU price stays as read on Nov 26.
+
+## Dec 31, 2026: slice 28a (report with intervals)
+
+**Actions result of the last push**
+
+- Run 52862709952, workflow `test`, on `autopilot` at cd055b3 (Dec 30 log): concluded success.
+- Run 52862709919, workflow `loadgen-mock`, on `autopilot` at cd055b3: concluded success.
+
+**The Dec 30 request: image smoke, vLLM 0.35.0, refused**
+
+- Run 52861112194, workflow `gpu-run`, on 5e90ca3: concluded failure, as expected for a refusal. It was
+  queued from 23:21 UTC and the driver ran at 00:00:22 UTC on Dec 31: "request date 2026-12-30 is not
+  today (2026-12-31, UTC)". `modal` was never called. Commit 7dba5e9 added the run record. There is no
+  ledger row, because nothing was launched.
+
+**Today's request: image smoke, vLLM 0.35.0, again, succeeded (pushed first, before the slice)**
+
+- The suite passed on 7dba5e9 plus the request file (1118 passed, Python 3.11), and the local budget
+  check said go: estimate and worst case 0.2222 dollars, ledger total 0.8156 dollars.
+- Pushed `runs/requests/2026-12-31-image-smoke-vllm-0.35.0.json` (kind `image_smoke`, limit 30 minutes, no
+  GPU) in commit 0f1255a at 23:21 UTC.
+- Run 53054671901, workflow `gpu-run`, on 0f1255a: concluded success. The image holds vLLM 0.35.0, the
+  engine imports, every bench file is there (with `cold_warm.py`), the prompt set matches, and the
+  server commands build for the default and deterministic modes.
+- Commit 8192b9f added the run record and the ledger row: 4.51 minutes, 0.0335 dollars, total 0.8491
+  dollars.
+- What this does not show: that vLLM 0.35.0 starts on an L4. The correctness run will.
+- `test` and `loadgen-mock` on 0f1255a: concluded success (runs 53054671915 and 53054671902).
+- The Modal pricing page was not read today. The estimate uses the prices in `bench/matrix.py`, last
+  compared with that page on Nov 26, 2026.
+
+**Slice 28a done (code)**
+
+- `bench/report.py` has a section "Repeated runs": per cell the runs, requests, failed requests, and the
+  estimate with its interval for throughput, TTFT p50, p95, p99 and latency p95. It also writes a second
+  chart with error bars, `results/tokens_per_sec_repeats.png`, once a cell has 3 runs.
+- Waiting for result files: the regenerated report and the README table need r03 (Jan 4). That is slice
+  28b. No file in `results/` was changed by the slice, and no result number changed.
+- The choices are in PLAN.md, Dec 31 edit.
+
+**Tests**
+
+- New `tests/test_report_repeats.py`, 16 tests, written first and seen failing (16 failed: `report` had
+  no `load_repeats`). Two of them had wrong expectations and were corrected after the code was there:
+  one read an interval end that needs the full 2000 resamples from 200, and one forgot that cells no
+  pass has are named too.
+- Eight lines were broken on purpose, one at a time: the minimum number of runs, the length of the error
+  bars, the nocache cells in the chart, the failed count, the cells no pass has, the order of the
+  interval ends, the chart without an interval, and the order of the percentile columns. Each made at
+  least one test fail. All were put back.
+- The section and the chart were also looked at in a scratch directory, on three copies of r01. Those
+  intervals mean nothing and were not kept.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 1134 passed.
+- `uv run --python 3.13 pytest -q`: 1134 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 59 files already formatted.
+- `go vet ./...`, `gofmt` and `go test ./...` ran in the cloud run with Go 1.27.5: all passed. No Go
+  code changed.
+
+**Next slice**
+
+- Slice 29: candidate engine versions. The day's request is correctness, vLLM 0.35.0, both modes: the
+  first correctness run on a GPU, estimated at 36 GPU minutes and 0.75 dollars.
+
+**Armaan must do**
+
+- Nothing for the GPU runs.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: start this scheduled task a few hours earlier. It starts at 23:19 UTC, so a wait of 40
+  minutes for a GitHub runner loses the day's request, as on Dec 30.
 - Optional: allow web page fetches from github.com and modal.com for this scheduled task. Without it
   the issue threads stay as seen on Dec 4 and the GPU price stays as read on Nov 26.
