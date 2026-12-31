@@ -1,0 +1,7 @@
+{
+  "kind": "image_smoke",
+  "question": "Does the vLLM 0.35.0 correctness image build, hold that version and pass its CPU checks, with no GPU?",
+  "limit_minutes": 30,
+  "engine": "vllm",
+  "version": "0.35.0"
+}
