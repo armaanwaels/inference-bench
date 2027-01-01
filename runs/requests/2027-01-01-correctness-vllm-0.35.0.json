@@ -1,0 +1,8 @@
+{
+  "kind": "correctness",
+  "question": "On vLLM 0.35.0 on one L4, do the same prompts give the same tokens at every batch size and concurrency level, in default and in batch invariant mode?",
+  "limit_minutes": 60,
+  "engine": "vllm",
+  "version": "0.35.0",
+  "modes": ["default", "deterministic"]
+}
