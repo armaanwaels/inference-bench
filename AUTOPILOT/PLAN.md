@@ -138,7 +138,7 @@ The 21 cells of one pass are estimated at 26.3 GPU minutes and 0.55 dollars.
 | image smoke, SGLang 0.5.2 | day after | The same check for the SGLang pin's correctness image | no GPU, at most 0.22 dollars |
 | correctness, SGLang 0.5.2 | day after its image smoke succeeds | Default mode on the pin (one request is one engine version, see the Dec 21 edit) | 12 GPU minutes, 0.25 dollars |
 | vLLM 40896, cold and warm | 27b | Does a cold request differ from its warm repeat on an L4, with the cache on, off, and on in batch invariant mode | 19 GPU minutes, 0.39 dollars |
-| candidate c01 to c03 | 29 to 31 | A run set on a newer engine release, for the gate | about 0.55 dollars a pass |
+| candidate c01 to c03 | Jan 5, 6, 7 | The 12 vLLM cells on vLLM 0.35.0, one pass per request, for the gate (kind `candidate`, slice 29) | 15.2 GPU minutes, 0.32 dollars a pass |
 
 **Order of the 17 requests, set on Dec 28, 2026, when the first smoke request succeeded.** One a
 day. This order replaces the "pushed with slice" column above and the request named in a slice
@@ -154,7 +154,7 @@ after midnight UTC) and was pushed again.
 | Jan 1 | correctness, vLLM 0.35.0 |
 | Jan 2 | vLLM 40896, cold and warm (kind `cold_warm`, written in slice 27b) |
 | Jan 3, 4 | repeats r02, r03 |
-| Jan 5, 6, 7 | candidate c01, c02, c03 (after slice 29) |
+| Jan 5, 6, 7 | candidate c01, c02, c03: vLLM 0.35.0 (kind `candidate`, written in slice 29) |
 | Jan 8, 9 | repeats r04, r05 |
 | Jan 10, 11 | image smoke, then correctness, vLLM 0.20.2 |
 | Jan 12, 13 | image smoke, then correctness, SGLang 1.0.0 |
@@ -539,13 +539,13 @@ Status key: `[ ]` not started, `[x]` done (with date). "Scout" slices only read 
 
 ### Part F: release gate (goal 3)
 
-- [ ] **29. Candidate engine versions. Request: candidate c01.** The version override from
-  slice 20 is used for a full performance pass: engine versions can be set for a candidate run
-  and are recorded in every result. Results go to `results/candidate/<name>/rNN/`. Test: version
-  plumbing as pure functions. The request is one
-  pass on a newer engine release. If that is vLLM 0.35.0, the report says that it serves this model
-  through the Transformers backend and the pin does not (slice 21). Requests c02 and c03 follow with slices 30 and 31 if c01 was
-  sound.
+- [x] **29. Candidate engine versions.** Done Jan 1, 2027 (request: correctness, vLLM 0.35.0). The kind
+  `candidate` in `gpu_request.py` and `gpu_run.py`, its cells in `matrix.py`, and the entry point
+  `candidate_vllm_0_35_0` in `modal_app.py`, which shares its code with `repeats`. One pass is every cell
+  the pin of that engine has, on the candidate release, pulled to
+  `results/candidate/vllm-0.35.0/rNN/`. The choices are in the Jan 1 edit. Requests c01 to c03 go out on
+  Jan 5 to 7. Slices 31 and 34 must say in their report that vLLM 0.35.0 serves this model through the
+  Transformers backend and the pin does not (slice 21).
 - [ ] **30. Gate policy file.** `gate.toml`: threshold per metric (throughput drop, TTFT and
   latency rise), confidence level, minimum repeats, and which engine modes must match exactly.
   Parser with clear errors. Test: good file, unknown key, missing threshold, bad value.
@@ -1010,3 +1010,19 @@ files. The task now allows GPU runs through a GitHub Actions workflow, so:
   28b. (6) The Dec 30 image smoke started at 00:00 UTC on Dec 31 and was refused for its date, so it was
   pushed again today and every later request moves one day. The last request is due Jan 15 and slice 38
   moves from Jan 15 to Jan 16, 2027. Slices 29 to 37 keep their dates.
+- **Jan 1, 2027 (slice 29).** Choices made in 29: (1) One candidate is one engine on one release, like a
+  correctness request, and not both engines at once. The gate answers "may this engine move to this
+  release", and the other engine is not part of that question. (2) The only candidate is vLLM 0.35.0,
+  because the correctness run is on the same version and the gate needs both halves. vllm 0.36.0 would
+  need its own image check and correctness run. (3) There is no SGLang candidate, so the gate on real
+  results (slice 36) covers vLLM only. SGLang 1.0.0 would need 3 more request days after its image check
+  (Jan 12), past slice 38. Armaan can ask for it: the window closes Jan 25. (4) A candidate pass takes no
+  selection, so it always has the same 12 cells as the pin, the nocache cells included. (5) Each
+  candidate has its own Modal app, so a baseline pass never builds its image. (6) The request waits for
+  the image smoke check of its version. That check ran on the correctness image: the same engine
+  packages, without `curl` and the load generator, which r01 showed to work in the image of the pin.
+  (7) The container compares the installed engine version with the one asked for before it starts the
+  engine, so a pass is never stored under the wrong version. (8) Passes are numbered per run set, so the
+  first candidate pass is r01 whatever the baseline has. (9) `repeats` and the candidate share one
+  function, `launch_passes`. The command of a repeats request did not change. No slice was added or
+  removed and no date moved.

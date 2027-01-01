@@ -37,7 +37,8 @@ SMOKE_TIMEOUT_S = 600
 # Repeated passes are written to results/repeats/r01/ to r99/, one directory per pass.
 MAX_REPEAT_INDEX = 99
 
-# Engine versions. The performance cells run on the pins and nothing else. The correctness cells
+# Engine versions. The one-run-per-cell results and the repeats are on the pins and nothing else. A
+# candidate pass is on a release in CANDIDATE_IMAGES and has its own directory. The correctness cells
 # also run on one current release of each engine, the newest final release on PyPI on the date
 # below. Any other version is refused until someone has read what it needs.
 ENGINE_PINS = {"vllm": "0.20.2", "sglang": "0.5.2"}
@@ -163,6 +164,25 @@ def select(engines: set[str], cache: set[str], concurrency: set[int]) -> list[Ce
         and ("on" if c.prefix_caching else "off") in cache
         and (not concurrency or c.concurrency in concurrency)
     ]
+
+
+# Candidate releases for the gate (plan slice 29): the performance cells of one engine on a release
+# that is not its pin. Only the versions listed here have a Modal entry point for it. vLLM 0.35.0
+# serves the model through the Transformers backend and the pin does not (read on Dec 18, 2026), so
+# whatever compares the two has to say so.
+CANDIDATE_IMAGES = (("vllm", "0.35.0"),)
+
+
+def candidate_name(engine: str, version: str) -> str:
+    """The directory of one candidate run set below results/candidate/."""
+    return f"{engine}-{version}"
+
+
+def candidate_cells(engine: str, version: str) -> list[Cell]:
+    """Every cell the pin of this engine has, so the gate can compare the two cell by cell."""
+    if (engine, version) not in CANDIDATE_IMAGES:
+        raise ValueError(f"there is no candidate run for {engine} {version}")
+    return [c for c in matrix() if c.engine == engine]
 
 
 def repeat_name(index: int) -> str:

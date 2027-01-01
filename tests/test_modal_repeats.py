@@ -116,8 +116,11 @@ def test_the_repeats_entry_point_takes_the_options_the_driver_passes():
 def test_the_repeats_entry_point_never_pulls_into_the_top_of_results():
     """Only `main` may write the one-run-per-cell files; `repeats` pulls through pull_targets."""
     source = ast.unparse(_entrypoints()["repeats"])
-    assert "vol.listdir('results')" not in source
-    assert "_pull_pass" in source
+    assert "vol." not in source
+    assert "launch_passes" in source and "set_dir=REPEATS_SET" in source
+    shared = inspect.getsource(modal_app.launch_passes)
+    assert "vol." not in shared
+    assert "_pull_pass" in shared
 
 
 def test_per_request_records_of_repeats_are_not_ignored_by_git():

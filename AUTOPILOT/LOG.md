@@ -4,6 +4,14 @@ One entry per run, oldest first. Notices that Armaan must see go in the section 
 
 ## Notices
 
+- **Jan 1, 2027. The first correctness request is out** (vLLM 0.35.0, default and batch invariant mode,
+  estimate 36 GPU minutes and 0.75 dollars). It was still running when this entry was written. The Jan
+  2 run reads it.
+- **Jan 1, 2027. The gate on real results will cover vLLM only** (0.20.2 to 0.35.0). An SGLang
+  candidate would need 3 more GPU request days after Jan 12. Nothing to do if that is fine. See the
+  Jan 1 edit in `PLAN.md`.
+- **Jan 1, 2027. Still true: no upstream reproduction has been run.** The first (vLLM 40896) is planned
+  for Jan 2. The Dec 17 decision is still Armaan's.
 - **Dec 31, 2026. The first correctness run is ready to go.** The vLLM 0.35.0 image check succeeded
   (4.51 minutes, no GPU, 0.0335 dollars, ledger total 0.8491 dollars). The correctness request goes out
   Jan 1. The Dec 30 try was refused because GitHub had no runner until after midnight UTC, so nothing
@@ -2894,6 +2902,76 @@ no Dec 22 commit, request or log entry. One day lost; the end date moves from Ja
 
 - Nothing for the GPU runs.
 - Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: start this scheduled task a few hours earlier. It starts at 23:19 UTC, so a wait of 40
+  minutes for a GitHub runner loses the day's request, as on Dec 30.
+- Optional: allow web page fetches from github.com and modal.com for this scheduled task. Without it
+  the issue threads stay as seen on Dec 4 and the GPU price stays as read on Nov 26.
+
+## Jan 1, 2027: slice 29 (candidate engine versions) and the first correctness request
+
+**Actions result of the last push**
+
+- Run 53055460147, workflow `test`, on `autopilot` at ca5110d (Dec 31 log): concluded success.
+- Run 53055460148, workflow `loadgen-mock`, on `autopilot` at ca5110d: concluded success.
+- The Dec 31 `gpu-run` run 53054671901 was read and logged on Dec 31.
+
+**Today's request: correctness, vLLM 0.35.0 (pushed first, before the slice)**
+
+- The suite passed on ca5110d plus the request file (1135 passed, Python 3.11), and the local budget
+  check said go: estimate 36.01 minutes and 0.7463 dollars, worst case 1.2436 dollars, ledger total
+  0.8491 dollars.
+- Pushed `runs/requests/2027-01-01-correctness-vllm-0.35.0.json` (kind `correctness`, modes default and
+  deterministic, one L4, limit 60 minutes) in commit ffc78ee at 23:20 UTC.
+- Run 53215512598, workflow `gpu-run`, on ffc78ee: at 23:28 UTC the driver step was running, so the token
+  and budget checks had not refused it. No result was seen.
+- The limit is the full 60 minutes because nobody has timed the batch invariant mode on an L4. The
+  estimate assumes it is 3 times slower. If the run hits the limit, no cell is pulled, so the next try
+  would be one mode per request.
+- `test` and `loadgen-mock` on ffc78ee: concluded success (runs 53215512552 and 53215512533).
+- The Modal pricing page was not read today. The estimate uses the prices in `bench/matrix.py`, last
+  compared with that page on Nov 26, 2026.
+
+**Slice 29 done (code)**
+
+- A request file of kind `candidate` now goes from the budget check to Modal and back:
+  `gpu_request.py`, `gpu_run.py`, `matrix.py`, `modal_app.py`. One pass of the 12 vLLM cells on vLLM 0.35.0
+  is estimated at 15.2 minutes and 0.32 dollars.
+- It has not run on Modal, and no result number changed. The request of kind `repeats` runs the same
+  command as before, but its code moved into a function both share. r02 (Jan 3) is the first run of it.
+- The choices are in PLAN.md, Jan 1 edit.
+
+**Tests**
+
+- New `tests/test_candidate_request.py`, 31 tests, written first and seen failing (`matrix` had no list of
+  candidates: collection error). One of them, on the version and the image of the container function, was
+  added after the code, because two lines broken on purpose were not caught.
+- Three existing tests changed. The refused kind in `tests/test_gpu_request.py` is now `gate`, since
+  `candidate` is a real kind. The timeout test in `tests/test_gpu_run.py` now reads the functions of every
+  app in `modal_app.py`, not only the first. The test that repeats never write to the top of `results/`
+  follows the code into the shared function.
+- Ten lines were broken on purpose, one at a time: the nocache cells, the wait for the image check, the
+  numbering per run set, the r99 limit, the version check, the directory of the pull, the directory of the
+  overwrite check, the app of the entry point, the image, and the version passed to the check. With the
+  added test each made at least one test fail. All were put back.
+- `modal run bench/modal_app.py::<name> --help` finds all four entry points with the locked client. That
+  needs no token and launches nothing.
+- `uv run --python 3.11 pytest -q` (the version CI uses): 1166 passed.
+- `uv run --python 3.13 pytest -q`: 1166 passed.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 60 files already formatted.
+- `go vet ./...`, `gofmt` and `go test ./...` ran in the cloud run with Go 1.27.5: all passed. No Go
+  code changed.
+
+**Next slice**
+
+- Read the correctness result first: the verdict of each of the 4 cells, and whether the ledger has its
+  row. If the run failed, fixing the cause comes before any new request.
+- Slice 30: the gate policy file. The day's request is vLLM 40896, cold and warm.
+
+**Armaan must do**
+
+- Nothing for the GPU runs.
+- Decide whether the Dec 17 stop rule is met (see the Dec 17 and Dec 18 notices).
+- Optional: say if the gate should also cover SGLang 1.0.0 (see the Jan 1 notice).
 - Optional: start this scheduled task a few hours earlier. It starts at 23:19 UTC, so a wait of 40
   minutes for a GitHub runner loses the day's request, as on Dec 30.
 - Optional: allow web page fetches from github.com and modal.com for this scheduled task. Without it

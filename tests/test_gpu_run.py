@@ -487,7 +487,7 @@ def _function_timeouts():
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):
             for dec in node.decorator_list:
-                if isinstance(dec, ast.Call) and ast.unparse(dec.func) == "app.function":
+                if isinstance(dec, ast.Call) and ast.unparse(dec.func).endswith(".function"):
                     kw = {k.arg: k.value for k in dec.keywords}
                     found[node.name] = ast.unparse(kw["timeout"]) if "timeout" in kw else None
     return found

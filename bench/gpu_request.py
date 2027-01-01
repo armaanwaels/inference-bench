@@ -5,7 +5,7 @@ name is the request name in the ledger (`results/SPEND.md`), and its date is the
 in UTC. The file holds one JSON object:
 
     {
-      "kind": "smoke", "repeats", "correctness", "image_smoke" or "cold_warm",
+      "kind": "smoke", "repeats", "correctness", "image_smoke", "cold_warm" or "candidate",
       "question": "what this run answers, one line",
       "limit_minutes": 45,
       "selection": {"engines": ["vllm", "sglang"], "cache": ["on", "off"], "concurrency": [1, 8, 32]},
@@ -32,12 +32,16 @@ in UTC. The file holds one JSON object:
 - "cold_warm" runs the cold and warm arms of vLLM issue 40896 on one L4 (bench/cold_warm.py). It
   takes "engine", "version" and "arms" (a list of names from `matrix.COLD_WARM_ARMS`, run in the
   order given). Only the engine versions in `matrix.COLD_WARM_IMAGES` have it.
-- Other kinds (candidate) are added by later slices. Until then they are refused.
+- "candidate" runs the performance cells of one engine on a release that is not its pin, on one L4
+  (the `candidate_<engine>_<version>` entry point of `modal_app.py`). It takes "engine", "version" and
+  an optional "repeats". It takes no "selection": a candidate pass always has every cell the pin has.
+  Only the engine versions in `matrix.CANDIDATE_IMAGES` have it.
+- Any other kind is refused.
 - Unknown keys and repeated keys are refused, so a typo never falls back to a default.
 
 The estimate:
 
-- "repeats": `matrix.estimate` of the selected cells for the number of passes (each pass starts
+- "repeats" and "candidate": `matrix.estimate` of the cells for the number of passes (each pass starts
   its engines again), priced at the whole container rate the ledger uses (`spend.usd_per_second`).
 - "correctness": `matrix.correctness_estimate` of its cells, at the same container rate.
 - "cold_warm": `matrix.cold_warm_estimate` of its arms, at the same container rate.
@@ -56,7 +60,7 @@ The decision is "go" only when every check passes. Otherwise it is "abort" with 
 - the ledger cannot be read (a damaged ledger is never read as zero);
 - the running total plus the estimate, or plus the worst case, would reach 100 US dollars.
   Spend must stay under 100, so reaching exactly 100 also aborts;
-- a correctness or cold_warm request whose engine version has no image smoke check that
+- a correctness, cold_warm or candidate request whose engine version has no image smoke check that
   succeeded: no run record in `results/runs/` with kind "image_smoke", that engine and version,
   and outcome "success". A record that cannot be read never counts.
 
@@ -85,14 +89,17 @@ BUDGET_USD = Decimal(100)
 MAX_LIMIT_MINUTES = matrix.MAX_RUN_MINUTES
 MAX_REPEATS = 10
 
-KINDS = ("smoke", "repeats", "correctness", "image_smoke", "cold_warm")
-GPU_BY_KIND = {"smoke": "none", "repeats": "L4", "correctness": "L4", "image_smoke": "none", "cold_warm": "L4"}
+KINDS = ("smoke", "repeats", "correctness", "image_smoke", "cold_warm", "candidate")
+GPU_BY_KIND = {kind: "none" if kind in ("smoke", "image_smoke") else matrix.GPU for kind in KINDS}
+# Kinds that run one named engine version on a GPU, so its packages must have been checked on CPU.
+WAITS_FOR_IMAGE_SMOKE = ("correctness", "cold_warm", "candidate")
 KEYS_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
     "repeats": {"kind", "question", "limit_minutes", "selection", "repeats"},
     "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
     "image_smoke": {"kind", "question", "limit_minutes", "engine", "version"},
     "cold_warm": {"kind", "question", "limit_minutes", "engine", "version", "arms"},
+    "candidate": {"kind", "question", "limit_minutes", "engine", "version", "repeats"},
 }
 REQUIRED_BY_KIND = {
     "smoke": {"kind", "question", "limit_minutes"},
@@ -100,6 +107,7 @@ REQUIRED_BY_KIND = {
     "correctness": {"kind", "question", "limit_minutes", "engine", "version", "modes"},
     "image_smoke": {"kind", "question", "limit_minutes", "engine", "version"},
     "cold_warm": {"kind", "question", "limit_minutes", "engine", "version", "arms"},
+    "candidate": {"kind", "question", "limit_minutes", "engine", "version"},
 }
 SELECTION_VALUES = {
     "engines": ("vllm", "sglang"),
@@ -122,11 +130,11 @@ class Request:
     question: str
     limit_minutes: int
     gpu: str
-    # matrix.Cell for "repeats", matrix.CorrectnessCell for "correctness", matrix.ColdWarmCell for
+    # matrix.Cell for "repeats" and "candidate", matrix.CorrectnessCell for "correctness", matrix.ColdWarmCell for
     # "cold_warm", empty for the smoke kinds.
     cells: tuple
     repeats: int
-    # (engine, version) for "correctness", "image_smoke" and "cold_warm", None for the other kinds.
+    # (engine, version) for every kind except "smoke" and "repeats", which have None.
     image: tuple[str, str] | None = None
 
 
@@ -229,6 +237,14 @@ def _cold_warm_cells(engine, version, arms) -> tuple[matrix.ColdWarmCell, ...]:
         raise RequestError(str(err)) from None
 
 
+def _candidate_cells(engine, version) -> tuple[matrix.Cell, ...]:
+    _engine_version(engine, version)
+    try:
+        return tuple(matrix.candidate_cells(engine, version))
+    except ValueError as err:
+        raise RequestError(str(err)) from None
+
+
 def parse(path: Path) -> Request:
     """Read and check one request file. Anything wrong is a RequestError naming the field."""
     path = Path(path)
@@ -273,6 +289,10 @@ def parse(path: Path) -> Request:
         image = (body["engine"], body["version"])
     elif kind == "cold_warm":
         cells = _cold_warm_cells(body["engine"], body["version"], body["arms"])
+        image = (body["engine"], body["version"])
+    elif kind == "candidate":
+        cells = _candidate_cells(body["engine"], body["version"])
+        repeats = _positive_int(body.get("repeats", 1), "repeats", MAX_REPEATS)
         image = (body["engine"], body["version"])
     elif kind == "image_smoke":
         image = _engine_version(body["engine"], body["version"])
@@ -324,11 +344,9 @@ def decide(
         reasons.append(f"request {req.name} is already in the ledger")
     if today in ledger_dates:
         reasons.append(f"the ledger already has a row from today ({today})")
-    if req.kind in ("correctness", "cold_warm") and req.image not in smoked_images:
+    if req.kind in WAITS_FOR_IMAGE_SMOKE and req.image not in smoked_images:
         engine, version = req.image
-        reasons.append(
-            f"no image_smoke check of {engine} {version} has succeeded yet, so its correctness image is untested"
-        )
+        reasons.append(f"no image_smoke check of {engine} {version} has succeeded yet, so its packages are untested")
     if ledger_total is None:
         reasons.append("the ledger cannot be read, so the running total is unknown")
     else:

@@ -1,4 +1,12 @@
-"""Run the matrix on Modal: one L4, two engines, the Go load generator next to the server."""
+"""Run the matrix on Modal: one L4, two engines, the Go load generator next to the server.
+
+    modal run bench/modal_app.py::repeats --confirm                 # repeated passes on the pins
+    modal run bench/modal_app.py::candidate_vllm_0_35_0 --confirm   # the same cells on a newer vLLM
+
+Without --confirm both print the plan and the estimate and launch nothing. A candidate release has
+its own Modal app, because `modal run` builds every image of an app before it starts. So a baseline
+pass never builds or waits for the image of a candidate.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +35,8 @@ from matrix import (  # noqa: E402
     SMOKE_TIMEOUT_S,
     WARMUP,
     Cell,
+    candidate_cells,
+    candidate_name,
     engine_image,
     estimate,
     repeat_name,
@@ -78,6 +88,10 @@ app = modal.App("inference-bench")
 
 @app.function(image=cpu_image, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4)
 def download() -> None:
+    _download()
+
+
+def _download() -> None:
     """Pull the weights onto the volume from a CPU container, so no GPU time is spent downloading."""
     from huggingface_hub import snapshot_download
 
@@ -171,12 +185,23 @@ def _warm_up(engine: str, prefix_caching: bool, commit: str) -> float:
 
 
 def _run_cells(
-    engine: str, prefix_caching: bool, cells: list[dict], commit: str, out_subdir: str = "results"
+    engine: str,
+    prefix_caching: bool,
+    cells: list[dict],
+    commit: str,
+    out_subdir: str = "results",
+    version: str | None = None,
 ) -> list[dict]:
-    """Start the engine once, run the cells, write their files to /vol/<out_subdir>."""
+    """Start the engine once, run the cells, write their files to /vol/<out_subdir>.
+
+    version is the engine version the caller asked for. Another installed version is an error before
+    the engine starts. None skips the check.
+    """
+    env = environment(engine)
+    if version is not None and env["engine_version"] != version:
+        raise RuntimeError(f"the image has {engine} {env['engine_version']}, this run is for {version}")
     out_dir = Path("/vol") / out_subdir
     out_dir.mkdir(parents=True, exist_ok=True)
-    env = environment(engine)
     flags = server_command(engine, prefix_caching)
     started = time.time()
     proc = subprocess.Popen(flags)
@@ -282,20 +307,28 @@ def remote_repeat_dir(run_id: str, index: int) -> str:
     return f"{REMOTE_REPEATS}/{run_id}/{repeat_name(index)}"
 
 
-def local_repeat_dir(results: Path, index: int) -> Path:
-    return Path(results) / "repeats" / repeat_name(index)
+REPEATS_SET = "repeats"
 
 
-def repeat_indices(results: Path, *, first: int, passes: int) -> list[int]:
+def candidate_set(engine: str, version: str) -> str:
+    """The run set directory of a candidate release, below results/."""
+    return f"candidate/{candidate_name(engine, version)}"
+
+
+def local_repeat_dir(results: Path, index: int, set_dir: str = REPEATS_SET) -> Path:
+    return Path(results) / set_dir / repeat_name(index)
+
+
+def repeat_indices(results: Path, *, first: int, passes: int, set_dir: str = REPEATS_SET) -> list[int]:
     """Pass numbers first .. first+passes-1. Refuses a pass that already exists locally."""
     if isinstance(passes, bool) or not isinstance(passes, int) or passes < 1:
         raise ValueError(f"passes must be a whole number above zero, got {passes!r}")
     indices = list(range(first, first + passes))
     if indices[0] < 1 or indices[-1] > MAX_REPEAT_INDEX:
         raise ValueError(f"passes {indices[0]} to {indices[-1]} fall outside r01 to r{MAX_REPEAT_INDEX}")
-    taken = [repeat_name(i) for i in indices if local_repeat_dir(results, i).exists()]
+    taken = [repeat_name(i) for i in indices if local_repeat_dir(results, i, set_dir).exists()]
     if taken:
-        raise SystemExit(f"refusing to overwrite results/repeats/{', '.join(taken)}")
+        raise SystemExit(f"refusing to overwrite results/{set_dir}/{', '.join(taken)}")
     return indices
 
 
@@ -329,28 +362,27 @@ def _pull_pass(remote_dir: str, local_dir: Path) -> int:
     return len(targets)
 
 
-@app.local_entrypoint()
-def repeats(
-    confirm: bool = False,
-    engines: str = "vllm,sglang",
-    cache: str = "on,off",
-    concurrency: str = "",
-    passes: int = 1,
-    first: int = 1,
+def launch_passes(
+    cells: list[Cell],
+    *,
+    set_dir: str,
+    confirm: bool,
+    passes: int,
+    first: int,
+    download,
+    functions: dict,
+    results: Path = Path("results"),
 ) -> None:
-    """Run the selected cells `passes` times, pass N to results/repeats/rNN/. Never touches results/*.json.
+    """Run the cells `passes` times, pass N to results/<set_dir>/rNN/. Never touches results/*.json.
 
     Each pass starts its engines again, so the passes are independent runs. A pass is pulled back
-    as soon as it finishes, so a later failure keeps the passes that completed.
+    as soon as it finishes, so a later failure keeps the passes that completed. functions maps an
+    engine to the Modal function that runs it.
     """
-    cells = select(*_selection(engines, cache, concurrency))
-    if not cells:
-        raise SystemExit("the selection matches no cells")
-    results = Path("results")
-    indices = repeat_indices(results, first=first, passes=passes)
+    indices = repeat_indices(results, first=first, passes=passes, set_dir=set_dir)
     est = estimate(cells, repeats=passes)
     print(
-        f"{len(cells)} cells x {passes} pass(es) on one {GPU} into results/repeats/"
+        f"{len(cells)} cells x {passes} pass(es) on one {GPU} into results/{set_dir}/"
         f"{repeat_name(indices[0])}..{repeat_name(indices[-1])}, about {est['total_seconds'] / 60:.1f}"
         f" GPU-minutes, estimated ${est['total_usd']:.2f}"
     )
@@ -367,17 +399,78 @@ def repeats(
     for index in indices:
         remote_dir = remote_repeat_dir(run_id, index)
         for (engine, prefix_caching), group in _group(cells).items():
-            fn = run_vllm if engine == "vllm" else run_sglang
             print(f"== {repeat_name(index)} {engine} (prefix caching {'on' if prefix_caching else 'off'})", flush=True)
-            for summary in fn.remote(group, prefix_caching, commit, remote_dir):
+            for summary in functions[engine].remote(group, prefix_caching, commit, remote_dir):
                 print(
                     f"   {summary['bucket']:<6} c={summary['concurrency']:<3}"
                     f" {summary['output_tokens_per_s']:.1f} tok/s",
                     flush=True,
                 )
-        count = _pull_pass(remote_dir, local_repeat_dir(results, index))
-        print(f"pulled {count} files into results/repeats/{repeat_name(index)}", flush=True)
+        count = _pull_pass(remote_dir, local_repeat_dir(results, index, set_dir))
+        print(f"pulled {count} files into results/{set_dir}/{repeat_name(index)}", flush=True)
     print(f"{len(indices)} pass(es) in {(time.time() - started) / 60:.1f} min")
+
+
+@app.local_entrypoint()
+def repeats(
+    confirm: bool = False,
+    engines: str = "vllm,sglang",
+    cache: str = "on,off",
+    concurrency: str = "",
+    passes: int = 1,
+    first: int = 1,
+) -> None:
+    """Run the selected cells of the pins `passes` times, pass N to results/repeats/rNN/."""
+    cells = select(*_selection(engines, cache, concurrency))
+    if not cells:
+        raise SystemExit("the selection matches no cells")
+    launch_passes(
+        cells,
+        set_dir=REPEATS_SET,
+        confirm=confirm,
+        passes=passes,
+        first=first,
+        download=download,
+        functions={"vllm": run_vllm, "sglang": run_sglang},
+    )
+
+
+# Candidate releases (plan slice 29). One app per entry of matrix.CANDIDATE_IMAGES, written out
+# because Modal needs its functions at module level. The engine packages are the ones the image smoke
+# check of that version tested. The load generator is in the image as it is in the images of the pins.
+
+app_candidate_vllm_0_35_0 = modal.App("inference-bench-candidate-vllm-0-35-0")
+
+
+@app_candidate_vllm_0_35_0.function(image=cpu_image, volumes={"/vol": vol}, timeout=FUNCTION_TIMEOUT_S, cpu=4)
+def download_candidate_vllm_0_35_0() -> None:
+    _download()
+
+
+@app_candidate_vllm_0_35_0.function(
+    image=_engine_image("vllm", "0.35.0"),
+    gpu=GPU,
+    volumes={"/vol": vol},
+    timeout=FUNCTION_TIMEOUT_S,
+    cpu=4,
+    memory=32 * 1024,
+)
+def run_candidate_vllm_0_35_0(cells: list[dict], prefix_caching: bool, commit: str, out_subdir: str) -> list[dict]:
+    return _run_cells("vllm", prefix_caching, cells, commit, out_subdir, version="0.35.0")
+
+
+@app_candidate_vllm_0_35_0.local_entrypoint()
+def candidate_vllm_0_35_0(confirm: bool = False, passes: int = 1, first: int = 1) -> None:
+    """Run every vLLM cell on 0.35.0, pass N to results/candidate/vllm-0.35.0/rNN/."""
+    launch_passes(
+        candidate_cells("vllm", "0.35.0"),
+        set_dir=candidate_set("vllm", "0.35.0"),
+        confirm=confirm,
+        passes=passes,
+        first=first,
+        download=download_candidate_vllm_0_35_0,
+        functions={"vllm": run_candidate_vllm_0_35_0},
+    )
 
 
 @app.local_entrypoint()

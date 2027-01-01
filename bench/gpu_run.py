@@ -19,8 +19,10 @@ Steps, in order. Anything wrong before the launch stops the run with nothing spe
    which builds that version's correctness image and checks it on CPU. `cold_warm` runs the
    `cold_warm_<engine>_<version>` entry point of the same file with `--confirm` and the arms in the
    order of the request, and an arm that already has a directory in `results/cold_warm/` is bad
-   input. A correctness or cold_warm request waits until an image smoke check of its engine version
-   has succeeded (step 3b).
+   input. `candidate` runs the `candidate_<engine>_<version>` entry point of `bench/modal_app.py`,
+   with passes numbered like repeats but in `results/candidate/<engine>-<version>/rNN/`. A
+   correctness, cold_warm or candidate request waits until an image smoke check of its engine
+   version has succeeded (step 3b).
 3. Check that MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set and have the shape Modal uses (an id
    starts with "ak-", a secret with "as-", no spaces or line breaks). Problems are named by
    variable only, never with a value. On a problem nothing is launched, no ledger row is written,
@@ -88,6 +90,7 @@ COLD_WARM_DIR = Path("results") / "cold_warm"
 # Kinds whose cells each get one directory, which must not exist yet.
 CELL_DIRS = {"correctness": CORRECTNESS_DIR, "cold_warm": COLD_WARM_DIR}
 REPEATS_DIR = Path("results") / "repeats"
+CANDIDATE_DIR = Path("results") / "candidate"
 REPEAT_DIR_NAME = re.compile(r"^r(\d{2})$")
 
 
@@ -147,9 +150,9 @@ def changed_files(root: Path, before: str, after: str) -> str:
     return done.stdout
 
 
-def next_repeat(root: Path) -> int:
-    """One above the highest results/repeats/rNN/ on disk, or 1. Gaps are never filled."""
-    directory = Path(root) / REPEATS_DIR
+def next_repeat(root: Path, run_set: Path = REPEATS_DIR) -> int:
+    """One above the highest rNN/ of a run set on disk, or 1. Gaps are never filled."""
+    directory = Path(root) / run_set
     if not directory.is_dir():
         return 1
     found = [int(m.group(1)) for p in directory.iterdir() if p.is_dir() and (m := REPEAT_DIR_NAME.match(p.name))]
@@ -174,6 +177,20 @@ def cold_warm_entrypoint(engine: str, version: str) -> str:
     return "cold_warm_" + correctness_entrypoint(engine, version)
 
 
+def candidate_entrypoint(engine: str, version: str) -> str:
+    """The entry point of one candidate release in bench/modal_app.py."""
+    return "candidate_" + correctness_entrypoint(engine, version)
+
+
+def first_pass(root: Path, req: gpu_request.Request) -> int:
+    """The number of the first pass a request writes. Kinds that write no passes get 1."""
+    if req.kind == "repeats":
+        return next_repeat(root)
+    if req.kind == "candidate":
+        return next_repeat(root, CANDIDATE_DIR / matrix.candidate_name(*req.image))
+    return 1
+
+
 def existing_cells(root: Path, req: gpu_request.Request) -> list[str]:
     """The cells of a correctness or cold_warm request that already have a result directory."""
     return [c.name for c in req.cells if (Path(root) / CELL_DIRS[req.kind] / c.name).exists()]
@@ -196,13 +213,16 @@ def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
     if req.kind == "cold_warm":
         target = f"{CORRECTNESS_APP}::{cold_warm_entrypoint(*req.image)}"
         return ["modal", "run", target, "--confirm", "--arms", ",".join(c.arm.name for c in req.cells)]
+    last = first_repeat + req.repeats - 1
+    if req.kind in ("repeats", "candidate") and (first_repeat < 1 or last > matrix.MAX_REPEAT_INDEX):
+        raise DriverError(f"passes {first_repeat} to {last} fall outside r01 to r{matrix.MAX_REPEAT_INDEX:02d}")
+    numbers = ["--passes", str(req.repeats), "--first", str(first_repeat)]
+    if req.kind == "candidate":
+        return ["modal", "run", f"bench/modal_app.py::{candidate_entrypoint(*req.image)}", "--confirm", *numbers]
     if req.kind not in COMMANDS:
         raise DriverError(f"kind {req.kind} is not wired to the Modal app yet")
     argv = list(COMMANDS[req.kind])
     if req.kind == "repeats":
-        last = first_repeat + req.repeats - 1
-        if first_repeat < 1 or last > matrix.MAX_REPEAT_INDEX:
-            raise DriverError(f"passes {first_repeat} to {last} fall outside r01 to r{matrix.MAX_REPEAT_INDEX:02d}")
 
         def joined(values) -> str:
             return ",".join(str(v) for v in sorted(set(values)))
@@ -214,10 +234,7 @@ def command(req: gpu_request.Request, first_repeat: int = 1) -> list[str]:
             joined("on" if c.prefix_caching else "off" for c in req.cells),
             "--concurrency",
             joined(c.concurrency for c in req.cells),
-            "--passes",
-            str(req.repeats),
-            "--first",
-            str(first_repeat),
+            *numbers,
         ]
     return argv
 
@@ -310,7 +327,7 @@ def run_request(
     path = Path(path)
     try:
         req = gpu_request.parse(path)
-        argv = command(req, next_repeat(root) if req.kind == "repeats" else 1)
+        argv = command(req, first_pass(root, req))
         if req.kind in CELL_DIRS and (there := existing_cells(root, req)):
             raise DriverError(
                 f"{CELL_DIRS[req.kind]} already has these cells, refusing to run them again: {', '.join(there)}"
