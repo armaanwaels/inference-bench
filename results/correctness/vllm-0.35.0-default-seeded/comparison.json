@@ -1,0 +1,1268 @@
+{
+  "format": "correctness-comparison-v1",
+  "reference": {
+    "prompt_set": {
+      "name": "correctness_v1",
+      "path": "bench/prompts/correctness_v1.jsonl",
+      "sha256": "edd8f9211ba4d3fd728311e6a8274e20895a9c8ec444147d1ae928b1281b4e7c",
+      "count": 14
+    },
+    "settings": {
+      "model": "Qwen/Qwen2.5-7B-Instruct",
+      "max_tokens": 64,
+      "profile": "seeded",
+      "temperature": 0.8,
+      "top_p": 0.95,
+      "seed": 0
+    },
+    "engine": {
+      "name": "vllm",
+      "version": "0.35.0",
+      "mode": "default"
+    },
+    "expectation": {
+      "mismatch": "fail",
+      "reason": "sampled output with a fixed seed must not change on vllm"
+    },
+    "summary": {
+      "prompts": 14,
+      "ok": 14,
+      "failed": 0
+    }
+  },
+  "verdict": "fail",
+  "stability": {
+    "verdict": "pass",
+    "unstable_prompts": [],
+    "restart": {
+      "verdict": "pass",
+      "counts": {
+        "outputs": 14,
+        "match": 14,
+        "mismatch": 0,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": null,
+      "mismatched_prompts": [],
+      "largest_logprob_gap": 3.8743019104003906e-07,
+      "records": [
+        {
+          "id": "short-01",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "short-02",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "short-03",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "short-04",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 3.8743019104003906e-07
+        },
+        {
+          "id": "short-05",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "short-06",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "medium-01",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "medium-02",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "medium-03",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "medium-04",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "long-01",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "long-02",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "long-03",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        },
+        {
+          "id": "long-04",
+          "copy": null,
+          "request": null,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.0
+        }
+      ]
+    },
+    "cold": [
+      {
+        "pass": "first",
+        "id": null,
+        "verdict": "not_recorded",
+        "first_position": null,
+        "logprob_gap": null
+      },
+      {
+        "pass": "second",
+        "id": null,
+        "verdict": "not_recorded",
+        "first_position": null,
+        "logprob_gap": null
+      }
+    ]
+  },
+  "conditions": [
+    {
+      "condition": {
+        "batch_size": 4,
+        "in_flight": 1,
+        "name": "b4-f1"
+      },
+      "observed": {
+        "requests": 4,
+        "max_in_flight": 1
+      },
+      "verdict": "fail",
+      "counts": {
+        "outputs": 16,
+        "match": 9,
+        "mismatch": 7,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": 2,
+      "mismatched_prompts": [
+        "long-03",
+        "medium-01",
+        "short-01",
+        "short-02",
+        "short-03",
+        "short-05"
+      ],
+      "largest_logprob_gap": 0.20951879024505615,
+      "records": [
+        {
+          "id": "short-01",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 53,
+          "logprob_gap": 0.10715746879577637
+        },
+        {
+          "id": "short-02",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.2088106870651245
+        },
+        {
+          "id": "short-03",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.09936583042144775
+        },
+        {
+          "id": "short-04",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.08987247943878174
+        },
+        {
+          "id": "short-05",
+          "copy": 0,
+          "request": 1,
+          "verdict": "mismatch",
+          "first_position": 20,
+          "logprob_gap": 0.07013106346130371
+        },
+        {
+          "id": "short-06",
+          "copy": 0,
+          "request": 1,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.13259190320968628
+        },
+        {
+          "id": "medium-01",
+          "copy": 0,
+          "request": 1,
+          "verdict": "mismatch",
+          "first_position": 12,
+          "logprob_gap": 0.0015711262822151184
+        },
+        {
+          "id": "medium-02",
+          "copy": 0,
+          "request": 1,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.20951879024505615
+        },
+        {
+          "id": "medium-03",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.13289326429367065
+        },
+        {
+          "id": "medium-04",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.04516345262527466
+        },
+        {
+          "id": "long-01",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1810004711151123
+        },
+        {
+          "id": "long-02",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.16986799240112305
+        },
+        {
+          "id": "long-03",
+          "copy": 0,
+          "request": 3,
+          "verdict": "mismatch",
+          "first_position": 35,
+          "logprob_gap": 0.19951236248016357
+        },
+        {
+          "id": "long-04",
+          "copy": 0,
+          "request": 3,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11635470390319824
+        },
+        {
+          "id": "short-01",
+          "copy": 1,
+          "request": 3,
+          "verdict": "mismatch",
+          "first_position": 2,
+          "logprob_gap": 0.06506973505020142
+        },
+        {
+          "id": "short-02",
+          "copy": 1,
+          "request": 3,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.12460994720458984
+        }
+      ],
+      "batching_prompts": [
+        "long-03",
+        "medium-01",
+        "short-01",
+        "short-02",
+        "short-03",
+        "short-05"
+      ],
+      "unstable_prompts": []
+    },
+    {
+      "condition": {
+        "batch_size": 16,
+        "in_flight": 1,
+        "name": "b16-f1"
+      },
+      "observed": {
+        "requests": 1,
+        "max_in_flight": 1
+      },
+      "verdict": "fail",
+      "counts": {
+        "outputs": 16,
+        "match": 10,
+        "mismatch": 6,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": 0,
+      "mismatched_prompts": [
+        "long-04",
+        "medium-01",
+        "medium-03",
+        "short-01",
+        "short-02",
+        "short-03"
+      ],
+      "largest_logprob_gap": 0.2088106870651245,
+      "records": [
+        {
+          "id": "short-01",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 2,
+          "logprob_gap": 0.0029599666595458984
+        },
+        {
+          "id": "short-02",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.13262003660202026
+        },
+        {
+          "id": "short-03",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.09920161962509155
+        },
+        {
+          "id": "short-04",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.07481169700622559
+        },
+        {
+          "id": "short-05",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1166388988494873
+        },
+        {
+          "id": "short-06",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.14911821484565735
+        },
+        {
+          "id": "medium-01",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "medium-02",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11617851257324219
+        },
+        {
+          "id": "medium-03",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 11,
+          "logprob_gap": 0.1328938603401184
+        },
+        {
+          "id": "medium-04",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.08284080028533936
+        },
+        {
+          "id": "long-01",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10680627822875977
+        },
+        {
+          "id": "long-02",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1700000762939453
+        },
+        {
+          "id": "long-03",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.18807554244995117
+        },
+        {
+          "id": "long-04",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "short-01",
+          "copy": 1,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.09996163845062256
+        },
+        {
+          "id": "short-02",
+          "copy": 1,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.2088106870651245
+        }
+      ],
+      "batching_prompts": [
+        "long-04",
+        "medium-01",
+        "medium-03",
+        "short-01",
+        "short-02",
+        "short-03"
+      ],
+      "unstable_prompts": []
+    },
+    {
+      "condition": {
+        "batch_size": 1,
+        "in_flight": 8,
+        "name": "b1-f8"
+      },
+      "observed": {
+        "requests": 14,
+        "max_in_flight": 8
+      },
+      "verdict": "fail",
+      "counts": {
+        "outputs": 14,
+        "match": 11,
+        "mismatch": 3,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": 0,
+      "mismatched_prompts": [
+        "long-04",
+        "medium-01",
+        "medium-03"
+      ],
+      "largest_logprob_gap": 0.2088106870651245,
+      "records": [
+        {
+          "id": "short-01",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10008871555328369
+        },
+        {
+          "id": "short-02",
+          "copy": 0,
+          "request": 1,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.2088106870651245
+        },
+        {
+          "id": "short-03",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.18262457847595215
+        },
+        {
+          "id": "short-04",
+          "copy": 0,
+          "request": 3,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.07959580421447754
+        },
+        {
+          "id": "short-05",
+          "copy": 0,
+          "request": 4,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.07816806435585022
+        },
+        {
+          "id": "short-06",
+          "copy": 0,
+          "request": 5,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.20871388912200928
+        },
+        {
+          "id": "medium-01",
+          "copy": 0,
+          "request": 6,
+          "verdict": "mismatch",
+          "first_position": 12,
+          "logprob_gap": 0.0039010047912597656
+        },
+        {
+          "id": "medium-02",
+          "copy": 0,
+          "request": 7,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1211012601852417
+        },
+        {
+          "id": "medium-03",
+          "copy": 0,
+          "request": 8,
+          "verdict": "mismatch",
+          "first_position": 11,
+          "logprob_gap": 0.13289278745651245
+        },
+        {
+          "id": "medium-04",
+          "copy": 0,
+          "request": 9,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.04639840126037598
+        },
+        {
+          "id": "long-01",
+          "copy": 0,
+          "request": 10,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11023902893066406
+        },
+        {
+          "id": "long-02",
+          "copy": 0,
+          "request": 11,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1697678565979004
+        },
+        {
+          "id": "long-03",
+          "copy": 0,
+          "request": 12,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1088097095489502
+        },
+        {
+          "id": "long-04",
+          "copy": 0,
+          "request": 13,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        }
+      ],
+      "batching_prompts": [
+        "long-04",
+        "medium-01",
+        "medium-03"
+      ],
+      "unstable_prompts": []
+    },
+    {
+      "condition": {
+        "batch_size": 1,
+        "in_flight": 32,
+        "name": "b1-f32"
+      },
+      "observed": {
+        "requests": 32,
+        "max_in_flight": 32
+      },
+      "verdict": "fail",
+      "counts": {
+        "outputs": 32,
+        "match": 24,
+        "mismatch": 8,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": 0,
+      "mismatched_prompts": [
+        "long-04",
+        "medium-01",
+        "short-02",
+        "short-03",
+        "short-05"
+      ],
+      "largest_logprob_gap": 0.2194383144378662,
+      "records": [
+        {
+          "id": "short-01",
+          "copy": 0,
+          "request": 0,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.16774749755859375
+        },
+        {
+          "id": "short-02",
+          "copy": 0,
+          "request": 1,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.2088106870651245
+        },
+        {
+          "id": "short-03",
+          "copy": 0,
+          "request": 2,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.09956973791122437
+        },
+        {
+          "id": "short-04",
+          "copy": 0,
+          "request": 3,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.07296872138977051
+        },
+        {
+          "id": "short-05",
+          "copy": 0,
+          "request": 4,
+          "verdict": "mismatch",
+          "first_position": 20,
+          "logprob_gap": 0.03213775157928467
+        },
+        {
+          "id": "short-06",
+          "copy": 0,
+          "request": 5,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.20871388912200928
+        },
+        {
+          "id": "medium-01",
+          "copy": 0,
+          "request": 6,
+          "verdict": "mismatch",
+          "first_position": 12,
+          "logprob_gap": 0.0035456251353025436
+        },
+        {
+          "id": "medium-02",
+          "copy": 0,
+          "request": 7,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.20951879024505615
+        },
+        {
+          "id": "medium-03",
+          "copy": 0,
+          "request": 8,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1328938603401184
+        },
+        {
+          "id": "medium-04",
+          "copy": 0,
+          "request": 9,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.08284270763397217
+        },
+        {
+          "id": "long-01",
+          "copy": 0,
+          "request": 10,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10659003257751465
+        },
+        {
+          "id": "long-02",
+          "copy": 0,
+          "request": 11,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1010286808013916
+        },
+        {
+          "id": "long-03",
+          "copy": 0,
+          "request": 12,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.2194383144378662
+        },
+        {
+          "id": "long-04",
+          "copy": 0,
+          "request": 13,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "short-01",
+          "copy": 1,
+          "request": 14,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10322403907775879
+        },
+        {
+          "id": "short-02",
+          "copy": 1,
+          "request": 15,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1325763463973999
+        },
+        {
+          "id": "short-03",
+          "copy": 1,
+          "request": 16,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10318183898925781
+        },
+        {
+          "id": "short-04",
+          "copy": 1,
+          "request": 17,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.04878568649291992
+        },
+        {
+          "id": "short-05",
+          "copy": 1,
+          "request": 18,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11662864685058594
+        },
+        {
+          "id": "short-06",
+          "copy": 1,
+          "request": 19,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.14914584159851074
+        },
+        {
+          "id": "medium-01",
+          "copy": 1,
+          "request": 20,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "medium-02",
+          "copy": 1,
+          "request": 21,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11602091789245605
+        },
+        {
+          "id": "medium-03",
+          "copy": 1,
+          "request": 22,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1328938603401184
+        },
+        {
+          "id": "medium-04",
+          "copy": 1,
+          "request": 23,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.057808756828308105
+        },
+        {
+          "id": "long-01",
+          "copy": 1,
+          "request": 24,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11024761199951172
+        },
+        {
+          "id": "long-02",
+          "copy": 1,
+          "request": 25,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.09407377243041992
+        },
+        {
+          "id": "long-03",
+          "copy": 1,
+          "request": 26,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.09479713439941406
+        },
+        {
+          "id": "long-04",
+          "copy": 1,
+          "request": 27,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "short-01",
+          "copy": 2,
+          "request": 28,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.09578025341033936
+        },
+        {
+          "id": "short-02",
+          "copy": 2,
+          "request": 29,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.13582271337509155
+        },
+        {
+          "id": "short-03",
+          "copy": 2,
+          "request": 30,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.19898712635040283
+        },
+        {
+          "id": "short-04",
+          "copy": 2,
+          "request": 31,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.05733668804168701
+        }
+      ],
+      "batching_prompts": [
+        "long-04",
+        "medium-01",
+        "short-02",
+        "short-03",
+        "short-05"
+      ],
+      "unstable_prompts": []
+    },
+    {
+      "condition": {
+        "batch_size": 1,
+        "in_flight": 8,
+        "order_seed": 1,
+        "name": "b1-f8-s1"
+      },
+      "observed": {
+        "requests": 14,
+        "max_in_flight": 8
+      },
+      "verdict": "fail",
+      "counts": {
+        "outputs": 14,
+        "match": 9,
+        "mismatch": 5,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": 0,
+      "mismatched_prompts": [
+        "long-03",
+        "long-04",
+        "medium-01",
+        "medium-03",
+        "short-03"
+      ],
+      "largest_logprob_gap": 0.2088106870651245,
+      "records": [
+        {
+          "id": "long-04",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "long-01",
+          "copy": 0,
+          "request": 1,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10681819915771484
+        },
+        {
+          "id": "short-01",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10473322868347168
+        },
+        {
+          "id": "long-03",
+          "copy": 0,
+          "request": 3,
+          "verdict": "mismatch",
+          "first_position": 35,
+          "logprob_gap": 0.10933852195739746
+        },
+        {
+          "id": "medium-01",
+          "copy": 0,
+          "request": 4,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "short-06",
+          "copy": 0,
+          "request": 5,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.20871436595916748
+        },
+        {
+          "id": "short-04",
+          "copy": 0,
+          "request": 6,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.08980166912078857
+        },
+        {
+          "id": "medium-03",
+          "copy": 0,
+          "request": 7,
+          "verdict": "mismatch",
+          "first_position": 11,
+          "logprob_gap": 0.14720898866653442
+        },
+        {
+          "id": "medium-02",
+          "copy": 0,
+          "request": 8,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.14789068698883057
+        },
+        {
+          "id": "long-02",
+          "copy": 0,
+          "request": 9,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.09433484077453613
+        },
+        {
+          "id": "short-05",
+          "copy": 0,
+          "request": 10,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.11662769317626953
+        },
+        {
+          "id": "short-02",
+          "copy": 0,
+          "request": 11,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.2088106870651245
+        },
+        {
+          "id": "medium-04",
+          "copy": 0,
+          "request": 12,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.1178581714630127
+        },
+        {
+          "id": "short-03",
+          "copy": 0,
+          "request": 13,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.19920670986175537
+        }
+      ],
+      "batching_prompts": [
+        "long-03",
+        "long-04",
+        "medium-01",
+        "medium-03",
+        "short-03"
+      ],
+      "unstable_prompts": []
+    },
+    {
+      "condition": {
+        "batch_size": 1,
+        "in_flight": 8,
+        "order_seed": 1,
+        "background": 4,
+        "name": "b1-f8-s1-g4"
+      },
+      "observed": {
+        "requests": 14,
+        "max_in_flight": 8,
+        "background": {
+          "streams": 4,
+          "max_tokens": 128,
+          "requests": 8,
+          "failed": 0
+        }
+      },
+      "verdict": "fail",
+      "counts": {
+        "outputs": 14,
+        "match": 9,
+        "mismatch": 5,
+        "failed": 0,
+        "no_reference": 0
+      },
+      "first_position": 0,
+      "mismatched_prompts": [
+        "long-03",
+        "long-04",
+        "medium-01",
+        "short-03",
+        "short-05"
+      ],
+      "largest_logprob_gap": 0.17308855056762695,
+      "records": [
+        {
+          "id": "long-04",
+          "copy": 0,
+          "request": 0,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "long-01",
+          "copy": 0,
+          "request": 1,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.17308855056762695
+        },
+        {
+          "id": "short-01",
+          "copy": 0,
+          "request": 2,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.10634279251098633
+        },
+        {
+          "id": "long-03",
+          "copy": 0,
+          "request": 3,
+          "verdict": "mismatch",
+          "first_position": 35,
+          "logprob_gap": 0.10866236686706543
+        },
+        {
+          "id": "medium-01",
+          "copy": 0,
+          "request": 4,
+          "verdict": "mismatch",
+          "first_position": 0,
+          "logprob_gap": null
+        },
+        {
+          "id": "short-06",
+          "copy": 0,
+          "request": 5,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.12882745265960693
+        },
+        {
+          "id": "short-04",
+          "copy": 0,
+          "request": 6,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.06835389137268066
+        },
+        {
+          "id": "medium-03",
+          "copy": 0,
+          "request": 7,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.132892906665802
+        },
+        {
+          "id": "medium-02",
+          "copy": 0,
+          "request": 8,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.07849550247192383
+        },
+        {
+          "id": "long-02",
+          "copy": 0,
+          "request": 9,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.09861481189727783
+        },
+        {
+          "id": "short-05",
+          "copy": 0,
+          "request": 10,
+          "verdict": "mismatch",
+          "first_position": 20,
+          "logprob_gap": 0.03210887312889099
+        },
+        {
+          "id": "short-02",
+          "copy": 0,
+          "request": 11,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.12460994720458984
+        },
+        {
+          "id": "medium-04",
+          "copy": 0,
+          "request": 12,
+          "verdict": "match",
+          "first_position": null,
+          "logprob_gap": 0.08631718158721924
+        },
+        {
+          "id": "short-03",
+          "copy": 0,
+          "request": 13,
+          "verdict": "mismatch",
+          "first_position": 60,
+          "logprob_gap": 0.09936583042144775
+        }
+      ],
+      "batching_prompts": [
+        "long-03",
+        "long-04",
+        "medium-01",
+        "short-03",
+        "short-05"
+      ],
+      "unstable_prompts": []
+    }
+  ]
+}

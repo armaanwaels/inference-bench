@@ -1,0 +1,80 @@
+{
+  "format": "correctness-server-v1",
+  "cell": "vllm-0.35.0-default-seeded",
+  "engine": {
+    "name": "vllm",
+    "version": "0.35.0",
+    "mode": "default"
+  },
+  "model": "Qwen/Qwen2.5-7B-Instruct",
+  "prefix_caching": false,
+  "commit": "ffc78ee",
+  "processes": [
+    {
+      "number": 1,
+      "ready_s": 168.1,
+      "command": [
+        "/usr/local/bin/python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        "Qwen/Qwen2.5-7B-Instruct",
+        "--dtype",
+        "bfloat16",
+        "--port",
+        "8000",
+        "--max-model-len",
+        "4096",
+        "--gpu-memory-utilization",
+        "0.9",
+        "--no-enable-prefix-caching"
+      ],
+      "mode_env": {},
+      "empty_cache_dirs": [
+        "VLLM_CACHE_ROOT",
+        "TRITON_CACHE_DIR"
+      ],
+      "server_warmup": "engine default"
+    },
+    {
+      "number": 2,
+      "ready_s": 152.1,
+      "command": [
+        "/usr/local/bin/python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        "Qwen/Qwen2.5-7B-Instruct",
+        "--dtype",
+        "bfloat16",
+        "--port",
+        "8000",
+        "--max-model-len",
+        "4096",
+        "--gpu-memory-utilization",
+        "0.9",
+        "--no-enable-prefix-caching"
+      ],
+      "mode_env": {},
+      "empty_cache_dirs": [
+        "VLLM_CACHE_ROOT",
+        "TRITON_CACHE_DIR"
+      ],
+      "server_warmup": "engine default"
+    }
+  ],
+  "environment": {
+    "engine": "vllm",
+    "engine_version": "0.35.0",
+    "torch_version": "2.14.0",
+    "gpu_name": "NVIDIA L4",
+    "driver_version": "620.70.10",
+    "gpu_memory_total": "23034 MiB",
+    "cuda_base_image": "debian_slim (prebuilt kernels)",
+    "model": "Qwen/Qwen2.5-7B-Instruct",
+    "model_revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16",
+    "max_model_len": 4096,
+    "gpu_memory_fraction": 0.9
+  }
+}
